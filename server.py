@@ -31,8 +31,11 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -43,12 +46,50 @@ DEFAULT_MODEL = os.environ.get("PW_MODEL", "deepseek-chat").strip()
 HOST = os.environ.get("PW_HOST", "127.0.0.1").strip()
 PORT = int(os.environ.get("PW_PORT", "8000"))
 
+# 日志目录：每次真实调用写一行 JSONL，作为「确实调用过」的证据
+LOG_DIR = ROOT / "logs"
+LOG_LOCK = threading.Lock()
+
 # 允许被托管的静态文件扩展名，避免误把 .git / .env 之类暴露出去
 ALLOWED_STATIC = {".html", ".css", ".js", ".png", ".jpg", ".svg", ".ico", ".woff2"}
 
 
 def _json_bytes(obj) -> bytes:
     return json.dumps(obj, ensure_ascii=False).encode("utf-8")
+
+
+def _today_log() -> Path:
+    return LOG_DIR / ("api-" + datetime.now().strftime("%Y%m%d") + ".jsonl")
+
+
+def write_log(entry: dict) -> None:
+    """把一次调用追加写入当天的 JSONL 日志文件。失败不阻断主流程。"""
+    try:
+        LOG_DIR.mkdir(exist_ok=True)
+        entry = dict(entry)
+        entry["ts"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        line = json.dumps(entry, ensure_ascii=False)
+        with LOG_LOCK:
+            with open(_today_log(), "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+    except OSError as e:
+        sys.stderr.write("[log] 写入失败：%s\n" % e)
+
+
+def read_logs(limit: int = 50) -> list:
+    """读取最近 limit 条日志（最新的在前）。跨多天文件合并。"""
+    if not LOG_DIR.is_dir():
+        return []
+    rows = []
+    for fp in sorted(LOG_DIR.glob("api-*.jsonl"), reverse=True):
+        try:
+            with open(fp, encoding="utf-8") as f:
+                lines = [ln.strip() for ln in f if ln.strip()]
+            for ln in reversed(lines):  # 文件内也是最新在前
+                rows.append(json.loads(ln))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return rows[:limit]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -68,6 +109,11 @@ class Handler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, obj) -> None:
         self._send(status, _json_bytes(obj))
 
+    def _query(self) -> dict:
+        from urllib.parse import parse_qs, urlparse
+        q = parse_qs(urlparse(self.path).query)
+        return {k: v[0] for k, v in q.items()}
+
     def log_message(self, fmt: str, *args) -> None:  # 覆盖默认日志，去掉时间戳噪音
         sys.stderr.write("[server] %s - %s\n" % (self.address_string(), fmt % args))
 
@@ -83,6 +129,15 @@ class Handler(BaseHTTPRequestHandler):
                 "model": DEFAULT_MODEL,
                 "key_configured": bool(API_KEY),
             })
+            return
+
+        if path == "/api/logs":
+            try:
+                limit = int(self._query().get("limit", "50"))
+            except ValueError:
+                limit = 50
+            rows = read_logs(limit)
+            self._send_json(200, {"count": len(rows), "logs": rows})
             return
 
         if path in ("/", "/index.html"):
@@ -149,6 +204,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _forward(self, payload: dict) -> None:
         url = UPSTREAM + "/chat/completions"
+        started = time.time()
+        model = payload.get("model", DEFAULT_MODEL)
+        # 取最后一条 user 消息的前 60 字做摘要，便于日志里辨认是哪次调用
+        excerpt = ""
+        for m in reversed(payload.get("messages", [])):
+            if m.get("role") == "user":
+                excerpt = str(m.get("content", ""))[:60]
+                break
+
         req = urllib.request.Request(
             url,
             data=_json_bytes(payload),
@@ -161,17 +225,49 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with urllib.request.urlopen(req, timeout=120) as resp:
                 body = resp.read()
+                latency = round((time.time() - started) * 1000)
+                usage = {}
+                resp_model = model
+                try:
+                    parsed = json.loads(body)
+                    usage = parsed.get("usage", {}) or {}
+                    resp_model = parsed.get("model", model)
+                except json.JSONDecodeError:
+                    pass
+                write_log({
+                    "model": resp_model, "model_requested": model,
+                    "status": resp.status, "ok": True,
+                    "latency_ms": latency, "excerpt": excerpt,
+                    "prompt_tokens": usage.get("prompt_tokens"),
+                    "completion_tokens": usage.get("completion_tokens"),
+                    "total_tokens": usage.get("total_tokens"),
+                })
                 self._send(resp.status, body)
         except urllib.error.HTTPError as e:
             detail = e.read()[:600].decode("utf-8", "replace")
+            write_log({
+                "model": model, "status": e.code, "ok": False,
+                "latency_ms": round((time.time() - started) * 1000),
+                "excerpt": excerpt, "error": detail[:200],
+            })
             self._send_json(e.code, {
                 "error": {"message": "上游返回 HTTP %d：%s" % (e.code, detail)}
             })
         except urllib.error.URLError as e:
+            write_log({
+                "model": model, "status": 502, "ok": False,
+                "latency_ms": round((time.time() - started) * 1000),
+                "excerpt": excerpt, "error": str(e.reason),
+            })
             self._send_json(502, {
                 "error": {"message": "无法连接上游 %s：%s" % (url, e.reason)}
             })
         except TimeoutError:
+            write_log({
+                "model": model, "status": 504, "ok": False,
+                "latency_ms": round((time.time() - started) * 1000),
+                "excerpt": excerpt, "error": "timeout 120s",
+            })
             self._send_json(504, {"error": {"message": "上游响应超时（120s）"}})
 
     def do_OPTIONS(self) -> None:  # 便于以后把页面与后端分端口部署

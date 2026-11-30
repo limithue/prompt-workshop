@@ -32,3 +32,7 @@ __pycache__/
 # 本地配置与生成的报告
 .env
 report.md
+report-*.md
+
+# 调用日志（含请求摘要，勿入仓库）
+logs/

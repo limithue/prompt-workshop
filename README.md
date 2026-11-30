@@ -69,6 +69,8 @@ python server.py
 
 健康检查 `GET /healthz` 返回上游地址、默认模型与密钥是否已配置，可用来验证服务是否正常。
 
+调用日志按天写入 `logs/api-YYYYMMDD.jsonl`（每行一条 JSON），记录时间、上游实际模型、请求模型、HTTP 状态、耗时（毫秒）、用户消息前 60 字摘要、三类 token 用量与错误信息；不记录完整回答与密钥。可用 `GET /api/logs?limit=50` 在浏览器或命令行查看最近 N 条。`logs/` 与本地生成的 `report-*.md` 已在 `.gitignore` 中忽略，不会进入仓库。
+
 ### `prompt_lab.py` —— 把对比做成可量化的报告
 
 ```bash
