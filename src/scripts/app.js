@@ -481,11 +481,18 @@ function scoreAnswer(text, need){
   const usable = Math.min(100, Math.round(pointLines * 9 + bullets * 3 + (hasCode ? 25 : 0) + Math.min(25, Math.round(len / 18))));
   const fidelity = fidelityScore(body, need);
 
+  // 场景加权：编程开发场景必须给出代码，缺代码块说明产出不完整，可用性应明显扣分。
+  // 这样「只给方案文字不给代码」这种越优化越差的情况会被评分系统自动惩罚。
+  let weighted = usable;
+  if(currentScene === "coding" && !hasCode){
+    weighted = Math.round(usable * 0.4);
+  }
+
   return [
     {name:CMP_DIMS[0], score:structure},
     {name:CMP_DIMS[1], score:concrete},
     {name:CMP_DIMS[2], score:info},
-    {name:CMP_DIMS[3], score:usable},
+    {name:CMP_DIMS[3], score:weighted},
     {name:CMP_DIMS[4], score:fidelity}
   ];
 }
