@@ -64,6 +64,7 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             复制提示词
           </button>
+          <span class="hint" id="tokenStat" style="margin-left:auto">约 0 tokens</span>
         </div>
       </div>
 
@@ -132,6 +133,7 @@
       <p><b>4. 输出格式约束</b>：明确要求分点、标题、代码块，对应文献中的输出限制器（LLM-RSTR）。</p>
       <p><b>5. 安全与对抗</b>：专门场景演示提示注入的识别与拒绝，对应文献中的「安全与鲁棒性提示」类；Patterns 综述（Cell Press, 2025）也将对抗攻击防御列为提示工程的重要方向。</p>
       <p><b>6. 对比验证与忠实度</b>：同一需求两种问法并排对比，并从结构、可执行性、信息量、可用性、需求忠实度五维打分。忠实度针对文献指出的「推理不忠实 / 思考幻觉」问题（<i>Towards Structured Reasoning</i>, TechRxiv, 2025）。</p>
+      <p><b>7. 高效输出约束</b>：自动在约束条件里注入「不复述、不客套、不反问、能列表不写段落」，让模型把 token 花在结果上；提示词下方实时显示 token 估算，效率可核对。</p>
       <p><b>运行说明</b>：演示模式完全离线，双击 <code>index.html</code> 即可打开；真实 API 模式需在右上角「设置」中填写 OpenAI 兼容接口地址、密钥与模型名，密钥仅保存在本机浏览器，不会写入代码。</p>
     </div>
   </details>

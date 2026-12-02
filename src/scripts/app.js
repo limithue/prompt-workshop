@@ -273,6 +273,19 @@ const FIELDS = [
   {key:"constraints", label:"约束条件", tip:"边界与禁忌"}
 ];
 
+// 高效输出约束：让模型把 token 花在结果上，而不是客套与复述。
+// 对应提示工程文献中的「输出格式约束 / 输出限制器（LLM-RSTR）」思想。
+const EFFICIENCY_RULE = "\n\n【高效输出要求】直接给出最终结果，不复述需求、不写客套开场、不解释思考过程；" +
+  "信息不足时给出最合理的假设并继续，不要反问；能用列表说清的不要写成段落。";
+
+// 粗略估算 token 数：中文约 1.5 字符/token，英文与数字约 4 字符/token。
+// 用于让「提示词是否精简」可核对，不是精确分词器。
+function estimateTokens(text){
+  const s = String(text || "");
+  const cjk = (s.match(/[\u4e00-\u9fa5]/g) || []).length;
+  return Math.ceil(cjk / 1.5 + (s.length - cjk) / 4);
+}
+
 const PROVIDERS = {
   deepseek:{base:"https://api.deepseek.com/v1", model:"deepseek-chat"},
   qwen:{base:"https://dashscope.aliyuncs.com/compatible-mode/v1", model:"qwen-plus"},
@@ -384,7 +397,7 @@ function buildPrompt(){
   els.context.value = s.context;
   els.format.value = s.format;
   els.example.value = s.example;
-  els.constraints.value = s.constraints;
+  els.constraints.value = s.constraints + EFFICIENCY_RULE;
   updateAssembled();
   built = true;
   $("compareHint").textContent = "提示词已生成，点击左侧按钮开始对比";
@@ -401,7 +414,9 @@ function assembleText(){
 }
 
 function updateAssembled(){
-  $("assembled").value = assembleText();
+  const text = assembleText();
+  $("assembled").value = text;
+  if($("tokenStat")) $("tokenStat").textContent = "约 " + estimateTokens(text) + " tokens";
   renderQuality();
 }
 

@@ -97,6 +97,12 @@ ELEMENTS = [
     ("约束条件", "constraints"),
 ]
 
+# 与网页端保持一致：让模型把 token 花在结果上，而不是客套与复述。
+EFFICIENCY_RULE = (
+    "\n\n【高效输出要求】直接给出最终结果，不复述需求、不写客套开场、不解释思考过程；"
+    "信息不足时给出最合理的假设并继续，不要反问；能用列表说清的不要写成段落。"
+)
+
 
 def build_prompt(need: str, scene: str) -> dict:
     """按六要素拼装结构化提示词，返回 {要素名: 内容}。"""
@@ -110,7 +116,7 @@ def build_prompt(need: str, scene: str) -> dict:
         "context": s["context"],
         "format": s["format"],
         "example": "示例只说明输出形态，不需要照抄内容：\n输入：一个同类的小需求\n输出：按【输出格式】列出的那几项逐条给出，每项一段",
-        "constraints": s["constraints"],
+        "constraints": s["constraints"] + EFFICIENCY_RULE,
     }
 
 
