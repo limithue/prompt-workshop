@@ -327,6 +327,8 @@ const QUALITY_DIMS = [
 const CMP_DIMS = ["结构完整度", "具体可执行", "信息充分度", "结果可用性", "需求忠实度"];
 
 let currentScene = "general";
+// 场景是否处于自动匹配状态：用户手动点过场景或选过随机示例后，就不再自动切换
+let sceneAuto = true;
 let mode = "demo";
 let built = false;
 // 上一次对比的原始需求与两份回答，用于按真实文本打分
@@ -354,6 +356,7 @@ function renderScenes(){
     b.type = "button";
     b.onclick = ()=>{
       currentScene = k;
+      sceneAuto = false; // 用户手动选了场景，尊重其选择
       renderScenes();
       buildPrompt();
     };
@@ -387,12 +390,34 @@ function getNeed(){
   return $("need").value.trim();
 }
 
+// 需求关键词 → 场景：只在用户未手动选场景时生效，避免通用模板套在专业需求上
+// 例：「写一个统计步数生成周报的功能」必须走 coding，否则不会产出代码
+function autoDetectScene(need){
+  const rules = [
+    ["security", /注入|越狱|密钥|泄露|攻击|系统提示词|jailbreak/i],
+    ["resume", /简历|实习经历|求职|投.*岗|应聘/],
+    ["short-video", /短视频|分镜|口播|视频脚本/],
+    ["translate", /翻译|译成|英文|中英|english/i],
+    ["coding", /写代码|代码|编程|函数|程序|开发|实现|接口|算法|功能|小程序|app|bug|报错/i],
+    ["writing", /文案|标题|宣传|推文|广告|写一封|演讲稿/],
+    ["analysis", /分析|报表|趋势|指标|消费|统计.*数据/],
+    ["study", /讲清楚|解释|什么是|原理|递归|梯度|学习/],
+    ["product", /规划|产品|平台|商业模式|用户故事/]
+  ];
+  for(const [key, re] of rules){ if(re.test(need)) return key; }
+  return "general";
+}
+
 function buildPrompt(){
   const need = getNeed();
   if(!need){
     toast("请先写下你的需求");
     $("need").focus();
     return false;
+  }
+  if(sceneAuto){
+    const detected = autoDetectScene(need);
+    if(detected !== currentScene){ currentScene = detected; renderScenes(); }
   }
   const s = SCENES[currentScene];
   els.role.value = s.role;
@@ -746,6 +771,7 @@ function init(){
   $("btnExample").onclick = ()=>{
     const ex = EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)];
     $("need").value = ex.need;
+    sceneAuto = false; // 随机示例自带场景，避免被自动匹配覆盖
     currentScene = ex.scene;
     renderScenes();
     buildPrompt();
