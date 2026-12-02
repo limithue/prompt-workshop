@@ -100,14 +100,14 @@
   /* 对比区 */
   .compare{margin-top:18px}
   .cmp-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-  .ans{border:1px solid var(--line);border-radius:13px;overflow:hidden;display:flex;flex-direction:column;transition:box-shadow .18s}
+  .ans{border:1px solid var(--line);border-radius:13px;overflow:hidden;display:flex;flex-direction:column;height:396px;transition:box-shadow .18s}
   .ans:hover{box-shadow:var(--shadow)}
   .ans-head{padding:10px 14px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:8px}
   .ans.raw .ans-head{background:linear-gradient(120deg,var(--raw-soft),#fff8ec);color:var(--raw);border-bottom:1px solid #f6ddb0}
   .ans.good .ans-head{background:linear-gradient(120deg,var(--good-soft),#effcf7);color:var(--good);border-bottom:1px solid #bfe8d7}
   .tag{font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.72);font-weight:400;margin-left:auto}
-  /* 固定高度 + 内部滚动：避免长回答撑满整屏，两侧 grid 默认 stretch 保持等高 */
-  .ans-body{padding:15px 16px;height:340px;overflow-y:auto;font-size:13px;line-height:1.75;white-space:pre-wrap;
+  /* 父容器 .ans 固定高度，这里 min-height:0 覆盖 flex 默认的 auto，否则内容会把面板撑开 */
+  .ans-body{padding:15px 16px;min-height:0;overflow-y:auto;font-size:13px;line-height:1.75;white-space:pre-wrap;
     color:#374151;flex:1;background:#fff;scrollbar-width:thin;scrollbar-color:#c7ccd8 transparent}
   .ans-body::-webkit-scrollbar{width:7px}
   .ans-body::-webkit-scrollbar-thumb{background:#c7ccd8;border-radius:999px}

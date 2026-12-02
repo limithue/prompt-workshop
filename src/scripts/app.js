@@ -18,16 +18,13 @@ const SCENES = {
     label:"编程开发",
     role:"你是一位资深软件工程师，代码风格规范，注重可读性、健壮性与可维护性。",
     context:"用户需要一个能跑通的技术方案，可能用于课程项目。技术选型应优先考虑成熟稳定、上手快的方案。",
-    format:"请按以下结构输出：1) 需求拆解；2) 技术思路；3) 关键代码（用代码块）；4) 边界情况与测试建议。",
+    format:"先给出完整可运行的关键代码（用代码块包裹），再用不超过 3 个要点说明关键设计与边界情况。不要写需求拆解、技术思路等铺垫段落。",
     example:"输入：写一个判断闰年的函数\n输出：需求拆解 → 思路（整除规则） → 代码（isLeapYear） → 测试（1900/2000/2024）",
     constraints:"代码需附必要注释；说明运行环境与依赖；不要使用已废弃的 API；不确定时明确说明假设。",
     raw:need=>"这个需求直接写代码就好了。你用 Python 或者 Java 都行，网上例子很多的，复制过来改一改就能跑。写完记得测试一下，有问题再调试。大概就是这样。",
     good:need=>{
       const goals = splitGoals(need);
-      return "1. 需求拆解\n目标：" + need + "\n可拆成 " + goals.length + " 个子目标：\n" + goalLines(need) +
-        "\n\n2. 技术思路\n每个子目标各自独立成函数，主流程只负责编排与汇总；数据存取走标准库，避免额外依赖。\n\n3. 关键代码\n```python\n" +
-        demoCode(need, goals) +
-        "\n```\n\n4. 边界情况与测试建议\n" + demoEdgeCases(need);
+      return "```python\n" + demoCode(need, goals) + "\n```\n\n要点：\n" + demoEdgeCases(need);
     }
   },
   writing:{
