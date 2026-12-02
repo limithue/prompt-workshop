@@ -106,8 +106,12 @@
   .ans.raw .ans-head{background:linear-gradient(120deg,var(--raw-soft),#fff8ec);color:var(--raw);border-bottom:1px solid #f6ddb0}
   .ans.good .ans-head{background:linear-gradient(120deg,var(--good-soft),#effcf7);color:var(--good);border-bottom:1px solid #bfe8d7}
   .tag{font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.72);font-weight:400;margin-left:auto}
-  .ans-body{padding:15px 16px;min-height:190px;font-size:13px;line-height:1.75;white-space:pre-wrap;
-    color:#374151;flex:1;background:#fff}
+  /* 固定高度 + 内部滚动：避免长回答撑满整屏，两侧 grid 默认 stretch 保持等高 */
+  .ans-body{padding:15px 16px;height:340px;overflow-y:auto;font-size:13px;line-height:1.75;white-space:pre-wrap;
+    color:#374151;flex:1;background:#fff;scrollbar-width:thin;scrollbar-color:#c7ccd8 transparent}
+  .ans-body::-webkit-scrollbar{width:7px}
+  .ans-body::-webkit-scrollbar-thumb{background:#c7ccd8;border-radius:999px}
+  .ans-body::-webkit-scrollbar-track{background:transparent}
   .ans.good .ans-body{background:#fcfffd}
   .empty{color:#9aa2b1;font-size:12.5px;display:flex;align-items:center;justify-content:center;height:100%}
   .spin{display:inline-block;width:13px;height:13px;border:2px solid #d7dbe6;border-top-color:var(--brand);
