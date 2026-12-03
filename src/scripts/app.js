@@ -700,11 +700,23 @@ async function callAPI(messages){
   const c = loadCfg();
   if(!c.key) throw new Error("未配置 API Key");
   const url = (c.base||"").replace(/\/$/,"") + "/chat/completions";
-  const resp = await fetch(url,{
-    method:"POST",
-    headers:{"Content-Type":"application/json","Authorization":"Bearer " + c.key},
-    body:JSON.stringify({model:c.model, messages:messages, temperature:0.7})
-  });
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>ctrl.abort(), 60000); // 60 秒超时，避免接口卡死时无限等待
+  let resp;
+  try{
+    resp = await fetch(url,{
+      method:"POST",
+      headers:{"Content-Type":"application/json","Authorization":"Bearer " + c.key},
+      body:JSON.stringify({model:c.model, messages:messages, temperature:0.7}),
+      signal:ctrl.signal
+    });
+  }catch(err){
+    if(err.name === "AbortError") throw new Error("请求超时（60 秒未返回），请检查 Base URL 或网络后重试");
+    // fetch 网络层失败（域名解析、CORS 拦截、断网等）统一转成可读提示
+    throw new Error("无法连接到接口，请检查 Base URL、网络或代理设置");
+  }finally{
+    clearTimeout(timer);
+  }
   const text = await resp.text();
   let data;
   try{ data = JSON.parse(text); }catch(e){ throw new Error("接口返回非 JSON：" + text.slice(0,160)); }
