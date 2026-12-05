@@ -696,10 +696,9 @@ function renderAnswer(text){
   return h;
 }
 
-async function callAPI(messages){
-  const c = loadCfg();
-  if(!c.key) throw new Error("未配置 API Key");
-  const url = (c.base||"").replace(/\/$/,"") + "/chat/completions";
+// 单次请求：负责一次 fetch + 状态/格式校验。可重试的错误（网络层失败、5xx、429）抛出
+// 带 retryable 标记，交给 callAPI 重试；其余错误直接抛出。
+async function requestOnce(url, c, messages){
   const ctrl = new AbortController();
   const timer = setTimeout(()=>ctrl.abort(), 60000); // 60 秒超时，避免接口卡死时无限等待
   let resp;
@@ -711,18 +710,49 @@ async function callAPI(messages){
       signal:ctrl.signal
     });
   }catch(err){
-    if(err.name === "AbortError") throw new Error("请求超时（60 秒未返回），请检查 Base URL 或网络后重试");
-    // fetch 网络层失败（域名解析、CORS 拦截、断网等）统一转成可读提示
-    throw new Error("无法连接到接口，请检查 Base URL、网络或代理设置");
+    if(err.name === "AbortError"){
+      const e = new Error("请求超时（60 秒未返回），请检查 Base URL 或网络后重试");
+      e.retryable = true; throw e;
+    }
+    // fetch 网络层失败（域名解析、CORS 拦截、断网等）统一转成可读提示，可重试
+    const e = new Error("无法连接到接口，请检查 Base URL、网络或代理设置");
+    e.retryable = true; throw e;
   }finally{
     clearTimeout(timer);
   }
   const text = await resp.text();
   let data;
   try{ data = JSON.parse(text); }catch(e){ throw new Error("接口返回非 JSON：" + text.slice(0,160)); }
+  // 5xx 服务端故障、429 限流是瞬时问题，重试一次通常能恢复
+  if(resp.status >= 500 || resp.status === 429){
+    const e = new Error("HTTP " + resp.status + "：" + (data.error && data.error.message ? data.error.message : text.slice(0,160)));
+    e.retryable = true; throw e;
+  }
   if(!resp.ok) throw new Error("HTTP " + resp.status + "：" + (data.error && data.error.message ? data.error.message : text.slice(0,160)));
   if(!data.choices || !data.choices[0]) throw new Error("接口返回格式异常");
   return data.choices[0].message.content;
+}
+
+async function callAPI(messages){
+  const c = loadCfg();
+  if(!c.key) throw new Error("未配置 API Key");
+  const url = (c.base||"").replace(/\/$/,"") + "/chat/completions";
+  let lastErr;
+  // 最多重试 1 次：仅对可重试错误（网络层失败、超时、5xx、429）生效，避免把业务错误重复请求
+  for(let attempt = 0; attempt < 2; attempt++){
+    try{
+      const content = await requestOnce(url, c, messages);
+      if(!content || !String(content).trim()){
+        throw new Error("接口返回了空内容，请检查模型与参数后重试");
+      }
+      return content;
+    }catch(err){
+      lastErr = err;
+      if(!err.retryable || attempt === 1) break;
+      await new Promise(r=>setTimeout(r, 800)); // 稍作退避再重试，降低对瞬时故障的冲击
+    }
+  }
+  throw lastErr;
 }
 
 async function runCompare(){
