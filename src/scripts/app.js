@@ -324,6 +324,9 @@ const PROVIDERS = {
   custom:{base:"", model:""}
 };
 const CFG_KEY = "prompt_workshop_cfg_v1";
+// 需求输入长度上限：超长文本会让演示模式逐行打字拖到卡顿、让「需求忠实度」
+// 的 2-gram 片段集合爆炸，也容易超出模型上下文，这里统一截断并提示。
+const MAX_NEED = 600;
 
 // 随机示例需求库：{need, scene}
 const EXAMPLES = [
@@ -438,11 +441,17 @@ function autoDetectScene(need){
 }
 
 function buildPrompt(){
-  const need = getNeed();
+  let need = getNeed();
   if(!need){
     toast("请先写下你的需求");
     $("need").focus();
     return false;
+  }
+  // 超长需求截断保护：避免拖慢演示打字动画、撑爆忠实度 2-gram 与模型上下文
+  if(need.length > MAX_NEED){
+    need = need.slice(0, MAX_NEED);
+    $("need").value = need;
+    toast("需求过长，已自动截断为前 " + MAX_NEED + " 字");
   }
   if(sceneAuto){
     const detected = autoDetectScene(need);
