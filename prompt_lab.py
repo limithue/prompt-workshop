@@ -182,7 +182,22 @@ def call_llm(messages: list[dict], temperature: float = 0.7) -> str:
         raise RuntimeError("HTTP %d：%s" % (e.code, e.read()[:200].decode("utf-8", "replace"))) from e
     except urllib.error.URLError as e:
         raise RuntimeError("无法连接 %s：%s" % (UPSTREAM, e.reason)) from e
-    return data["choices"][0]["message"]["content"]
+    except json.JSONDecodeError as e:
+        raise RuntimeError("接口返回的不是合法 JSON：%s" % e) from e
+
+    # 部分上游在限流或异常时会返回结构不完整（缺 choices / message / content），
+    # 直接下标会抛 KeyError/IndexError，这里统一转成可读错误，避免用户看到 traceback。
+    choices = data.get("choices") or []
+    if not choices:
+        err = data.get("error") or {}
+        detail = err.get("message") or err.get("code") or str(err) or data
+        raise RuntimeError("接口未返回任何候选：%s" % str(detail)[:200])
+    content = (choices[0].get("message") or {}).get("content")
+    if content is None:
+        raise RuntimeError("接口返回的候选缺少 content 字段")
+    if not str(content).strip():
+        raise RuntimeError("接口返回了空回答，请检查模型名与上游地址是否匹配")
+    return content
 
 
 def metrics(answer: str) -> dict:
