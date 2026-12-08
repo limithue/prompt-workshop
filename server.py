@@ -186,6 +186,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": {"message": "缺少 messages 字段"}})
             return
 
+        # 校验 messages 结构：必须是「至少一条、每条都是带非空 role/content 的字典」。
+        # 否则脏数据会直透到 _forward 里 m.get("role") 抛 AttributeError，或把空请求发给上游浪费一次调用。
+        messages = payload.get("messages")
+        if not isinstance(messages, list) or not messages:
+            self._send_json(400, {"error": {"message": "messages 必须是非空数组"}})
+            return
+        for i, m in enumerate(messages):
+            if not isinstance(m, dict) or not m.get("role") or not m.get("content"):
+                self._send_json(400, {
+                    "error": {"message": "第 %d 条消息缺少 role 或 content" % (i + 1)}
+                })
+                return
+
         # 前端传来的 key 一律忽略，只认服务端环境变量
         payload.pop("api_key", None)
         payload.setdefault("model", DEFAULT_MODEL)
