@@ -670,15 +670,32 @@ function renderQuality(){
   $("qualityTotal").textContent = total;
 }
 
-// 需求忠实度：统计需求中的 2 字片段有多少出现在回答里。
+// 需求忠实度：统计需求中的关键片段有多少出现在回答里。
 // 不做真分词，是近似指标；用于演示「回答是否围绕需求展开」，对应文献中的推理忠实性问题。
 function fidelityScore(text, need){
-  const clean = String(need || "").replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, "");
+  const raw = String(need || "").trim();
+  if(!raw) return 0;
+  const body = String(text || "");
+
+  // 纯英文/数字需求：空格被 strip 后会连成乱串，2 字滑动窗口会跨词乱切，
+  // 导致回答即使原样复述了需求词也几乎匹配不上、忠实度恒为 0 而误判「跑题」。
+  // 这里改为按「单词 + 连续数字」作为片段单元，中文需求仍走 2 字 gram。
+  const ascii = raw.replace(/[^\x00-\x7f]/g, "").length;
+  if(ascii >= raw.length * 0.6){
+    const units = raw.match(/[A-Za-z]+|\d+/g) || [];
+    const tokens = new Set(units.map(u=>u.toLowerCase()).filter(u=>u.length >= 2));
+    if(!tokens.size) return 0;
+    const lower = body.toLowerCase();
+    let hit = 0;
+    tokens.forEach(t=>{ if(lower.indexOf(t) >= 0) hit++; });
+    return Math.min(100, Math.round(hit / tokens.size * 100));
+  }
+
+  const clean = raw.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, "");
   if(clean.length < 2) return 0;
   const grams = new Set();
   for(let i=0; i+2<=clean.length; i++) grams.add(clean.slice(i, i+2));
   if(!grams.size) return 0;
-  const body = String(text || "");
   let hit = 0;
   grams.forEach(g=>{ if(body.indexOf(g) >= 0) hit++; });
   return Math.min(100, Math.round(hit / grams.size * 100));
