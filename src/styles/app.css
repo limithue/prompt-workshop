@@ -83,6 +83,21 @@
   .assemble .elt-head{background:linear-gradient(120deg,var(--brand-soft),#f3efff);color:var(--brand)}
   .assemble textarea{min-height:120px;background:#fbfbff;font-family:ui-monospace,Consolas,monospace;font-size:12px}
 
+  /* CoT 开关 */
+  .cot-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 2px 0}
+  .cot-toggle{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;font-weight:600;color:#374151}
+  .cot-toggle input{width:auto;flex-shrink:0;margin:0}
+  .cot-txt{line-height:1.5}
+
+  /* 多条 Few-shot 示例 */
+  .ex-list{display:grid;gap:8px;padding:10px 12px}
+  .ex-item{display:flex;gap:8px;align-items:center}
+  .ex-in,.ex-out{flex:1;min-width:0;padding:9px 11px;font-size:12.5px}
+  .ex-del{flex-shrink:0;width:28px;height:28px;border:1px solid var(--line);background:#fff;border-radius:8px;
+    color:var(--muted);cursor:pointer;font-size:15px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+  .ex-del:hover{border-color:#f3b0a8;color:#dc2626}
+  .ex-add{margin:0 12px 10px;font-size:12px;padding:7px 12px}
+
   /* 质量评分 */
   .quality{margin-top:16px;padding:14px 16px;border-radius:12px;background:#fafbff;border:1px solid var(--line)}
   .quality .q-head{font-size:12.5px;font-weight:600;color:#374151;margin-bottom:10px;display:flex;align-items:center;gap:7px}
