@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>提示词工坊 · 结构化提示词优化与效果对比</title>
   <link rel="stylesheet" href="src/styles/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232b6bb0'/%3E%3Ctext x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='sans-serif'%3E提%3C/text%3E%3C/svg%3E">
 </head>
 <body>
 <header>
@@ -146,7 +147,7 @@
 <div class="modal-bg" id="modalBg">
   <div class="modal" role="dialog" aria-modal="true" aria-label="API 设置">
     <h3>真实 API 设置</h3>
-    <p class="desc">兼容 OpenAI Chat Completions 接口。密钥只保存在本机浏览器（localStorage），不会写进代码或上传。</p>
+    <p class="desc">兼容 OpenAI Chat Completions 接口。密钥不会写入代码或提交仓库：直连模式保存在本机浏览器，代理模式由服务端保管、不下发前端。</p>
     <label class="field-label" for="cfgProvider">服务商预设</label>
     <select id="cfgProvider">
       <option value="deepseek">DeepSeek</option>
@@ -161,6 +162,8 @@
     <input id="cfgKey" type="password" placeholder="sk-...">
     <label class="field-label" for="cfgModel">模型名</label>
     <input id="cfgModel" placeholder="deepseek-chat">
+    <label class="field-label" for="cfgTemp">温度 Temperature（0–2，越大越发散，留空默认 0.7）</label>
+    <input id="cfgTemp" type="number" min="0" max="2" step="0.1" placeholder="0.7">
     <div class="row-end">
       <button class="btn" id="btnCancelCfg">取消</button>
       <button class="btn primary" id="btnSaveCfg">保存</button>

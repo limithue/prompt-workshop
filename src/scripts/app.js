@@ -544,10 +544,18 @@ function scoreAnswer(text, need){
   const clamp = n => Math.max(0, Math.min(100, Math.round(n)));
 
   const structure = clamp(sectionCount * 18 + pointLines * 5 + (hasCode ? 12 : 0));
-  const concrete = clamp(18 + (hasCode ? 35 : 0) + Math.min(25, numberCount * 4) + Math.min(30, verbCount * 4) + Math.min(15, optionCount * 5) - fillerPenalty);
-  const info = clamp(Math.min(100, len / 3.5) - fillerPenalty / 2);
-  const usable = clamp(18 + Math.min(36, sectionCount * 12) + Math.min(20, pointLines * 6) + Math.min(12, bullets * 3) + (hasCode ? 20 : 0) + Math.min(14, len / 30) - fillerPenalty);
-  const fidelity = fidelityScore(body, need);
+  const concrete = clamp(18 + (hasCode ? 30 : 0) + Math.min(20, numberCount * 4) + Math.min(25, verbCount * 4) + Math.min(15, optionCount * 5) - fillerPenalty);
+  // 信息充分度：达到合理篇幅即给高分；超过 1600 字后不再加分并轻微扣分，
+  // 避免「堆得越长、代码贴得越多，分数就越高」让冗长回答反超结构化回答。
+  const infoBonus = Math.min(100, Math.round(60 + len / 20));
+  const infoOver = len > 1600 ? Math.min(20, (len - 1600) / 120) : 0;
+  const info = clamp(infoBonus - fillerPenalty / 2 - infoOver);
+  const usable = clamp(18 + Math.min(36, sectionCount * 12) + Math.min(20, pointLines * 6) + Math.min(12, bullets * 3) + (hasCode ? 20 : 0) + Math.min(10, len / 40) - fillerPenalty - infoOver / 2);
+  let fidelity = fidelityScore(body, need);
+  // 代码类回答通常用变量名与实现结构表达需求，不会复述需求原文词；
+  // 含代码块时忠实度给保底分，避免「跑题判断」误伤围绕主题的实现代码。
+  if(hasCode && fidelity < 60) fidelity = 60;
+  fidelity = clamp(fidelity);
 
   // 场景加权：编程开发场景必须给出代码，缺代码块说明产出不完整，可用性应明显扣分。
   // 这样「只给方案文字不给代码」这种越优化越差的情况会被评分系统自动惩罚。
@@ -604,25 +612,48 @@ function renderDiffHl(){
   if(!hl) return;
   hl.style.display = built ? "" : "none";
   if(!built) return;
-  const s = SCENES[currentScene];
-  const rawLen = lastRun.raw.length;
-  const goodLen = lastRun.good.length;
-  hl.innerHTML = "<b>差异一目了然：</b>原始问法的回答 " + rawLen + " 字、结构松散；优化后提示词的回答 " + goodLen +
-    " 字，且按六要素组织。这就是提示词工程的直接价值。<br><span class=\"hl-note\">说明：演示模式的回答由本地模板生成（已按当前需求拆解子目标），用于呈现结构差异；真实模型效果请切换到「真实 API」。</span>";
+  const scores = computeCmpScores();
+  const avg = arr => arr.length ? Math.round(arr.reduce((a,d)=>a+d.score,0)/arr.length) : 0;
+  const rawAvg = avg(scores.raw), goodAvg = avg(scores.good);
+  const rawLen = lastRun.raw.length, goodLen = lastRun.good.length;
+  let verdict;
+  if(goodAvg > rawAvg){
+    verdict = "优化后提示词在结构、可执行性与需求贴合度上得分更高";
+  }else if(goodAvg < rawAvg){
+    verdict = "本次优化后得分未超过原始问法，可继续打磨六要素后再对比";
+  }else{
+    verdict = "两者得分接近，可从输出格式或约束条件再做调整";
+  }
+  hl.innerHTML = "<b>对比结果：</b>原始问法回答 " + rawLen + " 字、综合 " + rawAvg + " 分；优化后提示词回答 " + goodLen +
+    " 字、综合 " + goodAvg + " 分。" + verdict + "。<br><span class=\"hl-note\">说明：演示模式的回答由本地模板生成（已按当前需求拆解子目标），用于呈现结构差异；真实模型效果请切换到「真实 API」。</span>";
 }
 
 function getResultText(){
   const need = getNeed();
   const s = SCENES[currentScene];
-  const rawText = s.raw(need);
-  const goodText = s.good(need);
   const prompt = assembleText();
-  return "【需求】\n" + need + "\n\n" +
+  // 优先取上一次对比得到的回答（真实 API 或演示模式都已写入 lastRun）；
+  // 尚未跑过对比时再回退到内置演示模板。
+  const rawText = lastRun.raw || s.raw(need);
+  const goodText = lastRun.good || s.good(need);
+  let text = "【需求】\n" + need + "\n\n" +
     "【场景】" + s.label + "\n\n" +
     "【原始提示词（大白话）】\n" + need + "\n\n" +
     "【优化后提示词（六要素）】\n" + prompt + "\n\n" +
     "【原始问法的回答】\n" + rawText + "\n\n" +
     "【优化后提示词的回答】\n" + goodText + "\n";
+  // 已完成对比时，附上五项维度分与综合得分表，让报告可核对而不只是主观感受
+  if(built && lastRun.raw && lastRun.good){
+    const scores = computeCmpScores();
+    const avg = arr => arr.length ? Math.round(arr.reduce((a,d)=>a+d.score,0)/arr.length) : 0;
+    text += "\n【评分对比】\n\n";
+    text += "| 评估维度 | 原始问法 | 优化后提示词 |\n| --- | --- | --- |\n";
+    scores.raw.forEach((d,i)=>{
+      text += "| " + d.name + " | " + d.score + " | " + scores.good[i].score + " |\n";
+    });
+    text += "| **综合得分** | **" + avg(scores.raw) + "** | **" + avg(scores.good) + "** |\n";
+  }
+  return text;
 }
 
 async function copyTextToClipboard(text, okMsg){
@@ -654,10 +685,11 @@ function exportMarkdown(){
 }
 
 function loadCfg(){
+  const defaults = Object.assign({}, PROVIDERS.deepseek, {temperature: 0.7});
   try{
     const raw = localStorage.getItem(CFG_KEY);
-    return raw ? Object.assign({}, PROVIDERS.deepseek, JSON.parse(raw)) : Object.assign({}, PROVIDERS.deepseek);
-  }catch(e){ return Object.assign({}, PROVIDERS.deepseek); }
+    return raw ? Object.assign({}, defaults, JSON.parse(raw)) : defaults;
+  }catch(e){ return defaults; }
 }
 function saveCfg(cfg){
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
@@ -669,6 +701,7 @@ function openSetting(){
   $("cfgBase").value = c.base || "";
   $("cfgKey").value = c.key || "";
   $("cfgModel").value = c.model || "";
+  $("cfgTemp").value = (typeof c.temperature === "number" ? c.temperature : 0.7);
   $("modalBg").classList.add("show");
 }
 function closeSetting(){ $("modalBg").classList.remove("show"); }
@@ -715,7 +748,7 @@ async function requestOnce(url, c, messages){
     resp = await fetch(url,{
       method:"POST",
       headers:{"Content-Type":"application/json","Authorization":"Bearer " + c.key},
-      body:JSON.stringify({model:c.model, messages:messages, temperature:0.7}),
+      body:JSON.stringify({model:c.model, messages:messages, temperature:(typeof c.temperature === "number" ? c.temperature : 0.7)}),
       signal:ctrl.signal
     });
   }catch(err){
@@ -877,11 +910,15 @@ function init(){
     if(p){ $("cfgBase").value = p.base; $("cfgModel").value = p.model; }
   };
   $("btnSaveCfg").onclick = ()=>{
+    let temp = parseFloat($("cfgTemp").value);
+    if(isNaN(temp)) temp = 0.7;
+    temp = Math.min(2, Math.max(0, temp));
     const cfg = {
       provider:$("cfgProvider").value,
       base:$("cfgBase").value.trim(),
       key:$("cfgKey").value.trim(),
-      model:$("cfgModel").value.trim()
+      model:$("cfgModel").value.trim(),
+      temperature:temp
     };
     if(!cfg.base){ toast("请填写接口地址 Base URL"); return; }
     if(!cfg.key){ toast("请填写 API Key"); return; }

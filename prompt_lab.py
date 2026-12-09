@@ -161,8 +161,8 @@ def render(prompt: dict) -> str:
     return "\n\n".join("【%s】\n%s" % (name, prompt[key]) for name, key in ELEMENTS)
 
 
-def call_llm(messages: list[dict], temperature: float = 0.7) -> str:
-    """调用 OpenAI 兼容接口，返回纯文本回答。"""
+def call_llm(messages: list[dict], temperature: float = 0.7) -> tuple[str, str]:
+    """调用 OpenAI 兼容接口，返回 (纯文本回答, 上游实际模型名)。"""
     if not API_KEY:
         raise RuntimeError("未设置 PW_API_KEY，无法调用真实接口")
     req = urllib.request.Request(
@@ -197,7 +197,9 @@ def call_llm(messages: list[dict], temperature: float = 0.7) -> str:
         raise RuntimeError("接口返回的候选缺少 content 字段")
     if not str(content).strip():
         raise RuntimeError("接口返回了空回答，请检查模型名与上游地址是否匹配")
-    return content
+    # 上游可能把请求模型路由到另一个实际模型（如 deepseek-chat -> deepseek-flash），
+    # 同时记录请求名与响应里的实际模型，避免报告模型名对不上。
+    return content, data.get("model") or MODEL
 
 
 def metrics(answer: str) -> dict:
@@ -216,14 +218,16 @@ def metrics(answer: str) -> dict:
 def run_compare(need: str, scene: str) -> dict:
     prompt = build_prompt(need, scene)
     structured = render(prompt)
-    raw = call_llm([{"role": "user", "content": need}])
-    good = call_llm([{"role": "system", "content": structured}, {"role": "user", "content": need}])
+    raw, raw_model = call_llm([{"role": "user", "content": need}])
+    good, good_model = call_llm([{"role": "system", "content": structured}, {"role": "user", "content": need}])
     return {
         "need": need,
         "scene": SCENES[scene]["label"],
         "prompt": structured,
         "raw": raw,
         "good": good,
+        "model_requested": MODEL,
+        "model": good_model or raw_model,
         "metrics": {"原始提示词": metrics(raw), "优化后提示词": metrics(good)},
     }
 
@@ -239,7 +243,8 @@ def to_markdown(result: dict) -> str:
         "",
         "- 生成时间：%s" % datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "- 场景：%s" % result["scene"],
-        "- 模型：%s" % MODEL,
+        "- 请求模型：%s" % result.get("model_requested", MODEL),
+        "- 上游实际模型：%s" % result.get("model", MODEL),
         "- 需求原文：%s" % result["need"],
         "",
         "## 一、优化后的结构化提示词",
