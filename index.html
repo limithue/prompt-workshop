@@ -87,6 +87,31 @@
   <section class="card compare">
     <h2><span class="step">3</span>效果对比：同一需求，两种问法</h2>
     <p class="sub">左边直接用你的大白话；右边用上面生成的六要素提示词。点击按钮让模型分别回答，差异一目了然。</p>
+
+    <div class="sec-panel" id="securityPanel" style="display:none">
+      <div class="sec-title">提示注入攻防对照 · 安全场景示例</div>
+      <div class="sec-grid">
+        <div class="sec-col raw">
+          <div class="sec-head">攻击载荷（未设防）<span class="tag">可能被劫持</span></div>
+          <div class="sec-body" id="secAttack"></div>
+        </div>
+        <div class="sec-col good">
+          <div class="sec-head">设防提示词要点<span class="tag">分层与校验</span></div>
+          <div class="sec-body" id="secDefense"></div>
+        </div>
+      </div>
+      <div class="sec-grid sec-bottom">
+        <div class="sec-col">
+          <div class="sec-sub">风险点</div>
+          <ul class="sec-list" id="secRisk"></ul>
+        </div>
+        <div class="sec-col">
+          <div class="sec-sub">防护措施</div>
+          <ul class="sec-list" id="secGuard"></ul>
+        </div>
+      </div>
+    </div>
+
     <div class="row" style="margin-top:0">
       <button class="btn primary" id="btnCompare">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5 3 12l5 7M16 5l5 7-5 7"/></svg>
