@@ -407,6 +407,12 @@ const EXAMPLES = [
   {need:"给校园二手书交易小程序想几个冷启动的运营点子。", scene:"brainstorm"}
 ];
 
+// 每个场景对应的示例需求：手动切换场景时填入，保证需求与场景对齐，
+// 避免上一个场景的需求配到当前场景的回答模板上。
+const SCENE_NEED = {};
+EXAMPLES.forEach(e=>{ if(!SCENE_NEED[e.scene]) SCENE_NEED[e.scene] = e.need; });
+SCENE_NEED.general = "帮我整理一份校园读书分享会的活动安排建议。";
+
 // 质量评分维度（六要素自检）
 const QUALITY_DIMS = [
   {key:"role", name:"角色设定", weight:15},
@@ -455,6 +461,8 @@ function renderScenes(){
     b.onclick = ()=>{
       currentScene = k;
       sceneAuto = false; // 用户手动选了场景，尊重其选择
+      $("need").value = SCENE_NEED[k] || $("need").value; // 填入该场景示例需求，保持场景/需求一致
+      clearCompare(); // 旧对比结果属于上一个场景，先清空避免错配
       renderScenes();
       buildPrompt();
     };
@@ -570,7 +578,7 @@ function buildPrompt(){
   }
   if(sceneAuto){
     const detected = autoDetectScene(need);
-    if(detected !== currentScene){ currentScene = detected; renderScenes(); }
+    if(detected !== currentScene){ currentScene = detected; clearCompare(); renderScenes(); }
   }
   const s = SCENES[currentScene];
   els.role.value = s.role;
@@ -728,6 +736,24 @@ function computeCmpScores(){
     raw: scoreAnswer(lastRun.raw, lastRun.need),
     good: scoreAnswer(lastRun.good, lastRun.need)
   };
+}
+
+// 清空上一次对比结果：场景切换、需求修改或换示例后，旧回答/评分属于旧需求，
+// 必须一并清掉，避免左侧弱回答与右侧优化回答和当前场景对不上。
+function clearCompare(){
+  lastRun = {raw:"", good:"", need:""};
+  const rawBox = $("rawAns"), goodBox = $("goodAns");
+  if(rawBox) rawBox.innerHTML = '<div class="empty">等待生成…</div>';
+  if(goodBox) goodBox.innerHTML = '<div class="empty">等待生成…</div>';
+  $("rawScoreItems").innerHTML = "";
+  $("goodScoreItems").innerHTML = "";
+  $("rawScoreTotal").textContent = "0";
+  $("goodScoreTotal").textContent = "0";
+  $("cmpScore").style.display = "none";
+  $("exportRow").style.display = "none";
+  const hl = $("diffHl");
+  if(hl) hl.style.display = "none";
+  $("compareHint").textContent = "提示词已生成，点击左侧按钮开始对比";
 }
 
 function renderCmpScore(){
@@ -1034,6 +1060,10 @@ function init(){
   buildPrompt();
 
   $("btnBuild").onclick = buildPrompt;
+  // 需求文本被改动后，上一次对比回答不再对应新需求，清空过期结果
+  $("need").addEventListener("input", ()=>{
+    if(lastRun.raw || lastRun.good) clearCompare();
+  });
   $("cotToggle").onchange = e=>{ cotEnabled = e.target.checked; updateAssembled(); };
   $("btnCopy").onclick = copyText;
   $("btnCompare").onclick = runCompare;
@@ -1042,6 +1072,7 @@ function init(){
     $("need").value = ex.need;
     sceneAuto = false; // 随机示例自带场景，避免被自动匹配覆盖
     currentScene = ex.scene;
+    clearCompare();
     renderScenes();
     buildPrompt();
     toast("已填入随机示例（" + SCENES[ex.scene].label + "）");
