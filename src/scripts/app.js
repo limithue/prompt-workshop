@@ -995,6 +995,14 @@ async function runCompare(){
     if(!buildPrompt()) return;
   }
   const need = getNeed();
+  // 已构建过提示词后清空需求框再点「对比」，need 会为空字符串：demo 模式会
+  // 针对空需求生成回答、API 模式会白花一次调用，评分也跑不出有意义的结果。
+  // 这里在真正发起前再拦一道，与 buildPrompt 的空输入守卫互补。
+  if(!need){
+    toast("请先写下你的需求");
+    $("need").focus();
+    return;
+  }
   const prompt = assembleText();
   const s = SCENES[currentScene];
   const rawBox = $("rawAns"), goodBox = $("goodAns");
