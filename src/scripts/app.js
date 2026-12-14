@@ -1,3 +1,7 @@
+// 写作场景内部还要分体裁：作文 / 文章类要的是成篇文字，营销文案要的是标题备选 + 号召。
+// 两者共用一套模板时，输入「帮我写一篇作文，我的母亲」会得到活动宣传的写法，明显对不上。
+const ESSAY_RE = /作文|记叙文|散文|读后感|观后感|演讲稿|议论文|说明文|周记|随笔|征文/;
+
 const SCENES = {
   general:{
     label:"通用任务",
@@ -26,13 +30,43 @@ const SCENES = {
   },
   writing:{
     label:"文案写作",
-    role:"你是一位资深品牌文案策划，擅长抓住受众心理，写出有温度、有传播力的文字。",
-    context:"用户需要可直接发布的文案，重视标题吸引力、情绪共鸣与行动号召。",
-    format:"请输出：3 个备选标题 + 正文（分短段）+ 一句行动号召，并说明每个标题适合的场景。",
-    example:"输入：为校园跑步活动写宣传文案\n输出：标题A/B/C → 正文 → 行动号召 → 标题适用场景说明",
-    constraints:"避免空泛口号和过度夸张；语气与目标受众匹配；控制篇幅，段落简短。",
-    raw:need=>"这个文案可以写得热闹一点：开头吸引人，中间讲讲活动亮点，最后号召大家参加。措辞上多用点形容词，比如「精彩纷呈」「不容错过」，读起来有气氛就行。具体你可以再润色一下。",
+    role:need=>ESSAY_RE.test(need)
+      ? "你是一位有经验的语文老师，擅长把生活细节写进文章，反感空泛的形容词和口号式结尾。"
+      : "你是一位资深品牌文案策划，擅长抓住受众心理，写出有温度、有传播力的文字。",
+    context:need=>ESSAY_RE.test(need)
+      ? "用户要交一篇成篇的文章，需要真实可感的细节与清楚的结构，而不是营销话术。"
+      : "用户需要可直接发布的文案，重视标题吸引力、情绪共鸣与行动号召。",
+    // 写作场景的体裁差别很大：作文要的是成篇文字，营销文案要的是标题备选 + 号召。
+    // 早前两者共用一套「3 个标题 + 行动号召」格式，输入「帮我写一篇作文」时，
+    // 提示词和回答都变成了活动宣传的写法，明显对不上。这里按体裁切换。
+    format:need=>ESSAY_RE.test(need)
+      ? "请输出：1) 标题；2) 正文（分 3~4 段，要有具体场景与细节）；3) 写作要点（3 条，说明怎么写的）。不要输出备选标题或行动号召。"
+      : "请输出：3 个备选标题 + 正文（分短段）+ 一句行动号召，并说明每个标题适合的场景。",
+    example:need=>ESSAY_RE.test(need)
+      ? "输入：写一篇关于「秋天的校园」的作文\n输出：标题 → 正文（3~4 段） → 写作要点（3 条）"
+      : "输入：为校园跑步活动写宣传文案\n输出：标题A/B/C → 正文 → 行动号召 → 标题适用场景说明",
+    constraints:need=>ESSAY_RE.test(need)
+      ? "避免空泛形容词与口号式结尾；用具体场景、动作、细节支撑情感；不要编造夸张事迹；篇幅 200~400 字。"
+      : "避免空泛口号和过度夸张；语气与目标受众匹配；控制篇幅，段落简短。",
+    raw:need=>{
+      if(ESSAY_RE.test(need)){
+        // 真实模型面对「写一篇作文」的常见敷衍产物：全是形容词与口号，没有一个具体细节
+        return "我的母亲\n\n我的母亲是一个普通的女人，她很勤劳，也很善良。她每天起早贪黑，为我做饭、洗衣服、辅导作业，非常辛苦。她总是把最好的留给我，自己却舍不得吃舍不得穿。她是我心中最伟大的人，我永远爱我的母亲。";
+      }
+      return "这个文案可以写得热闹一点：开头吸引人，中间讲讲活动亮点，最后号召大家参加。措辞上多用点形容词，比如「精彩纷呈」「不容错过」，读起来有气氛就行。具体你可以再润色一下。";
+    },
     good:need=>{
+      if(ESSAY_RE.test(need)){
+        return "【标题】五点半的厨房\n\n" +
+          "【正文】\n" +
+          "五点半，天还黑着，厨房的灯先亮了。母亲把米倒进盆里，水声很轻，怕吵醒我。她的手背上有两道浅浅的口子，是昨天剖鱼时划的，贴着创可贴，泡了水，边角已经翘起来。\n\n" +
+          "我假装还睡着，从门缝里看她。她把粥盛进碗，用勺子撇去浮沫，然后坐在桌边等——等六点整，才来敲我的门。\n\n" +
+          "后来我去外地上学，视频里她总说「家里都好」。有一次我半夜回家，五点半，厨房的灯还是先亮的。\n\n" +
+          "【写作要点】\n" +
+          "- 用一个具体场景代替「她很辛苦」这类形容词；\n" +
+          "- 细节要能看见：声音、气味、手上的动作；\n" +
+          "- 结尾回到自己，别停在「我永远爱母亲」的口号上。";
+      }
       // 标题和正文用「主题短语」而不是整句需求：需求是给人看的指令，不是文案主题。
       // 早前把 goals[0]（往往就是整句需求）填进标题，会写出病句；需求里没有连接词时
       // 还会退化成「子目标 1：<整句需求>」这种没信息量的列表，现在改为固定的三个落笔角度。
@@ -257,6 +291,11 @@ function splitGoals(need){
     .filter(s=>s.length >= 2)
     .filter(s=>!STATEMENT.test(s));
   return parts.length >= 2 ? parts.slice(0, 5) : [cleaned];
+}
+
+// 少数场景的字段随需求体裁变化（写作场景：作文 / 营销文案），允许写成函数，这里统一取值。
+function sceneField(v, need){
+  return typeof v === "function" ? v(need) : v;
 }
 
 function goalLines(need){
@@ -617,7 +656,7 @@ function autoDetectScene(need){
     ["short-video", /短视频|分镜|口播|视频脚本/],
     ["translate", /翻译|译成|英文|中英|english/i],
     ["coding", /写代码|代码|编程|函数|程序|开发|实现|接口|算法|功能|小程序|app|bug|报错/i],
-    ["writing", /文案|标题|宣传|推文|广告|演讲稿/],
+    ["writing", /文案|标题|宣传|推文|广告|演讲稿|作文|记叙文|散文|读后感|周记|随笔/],
     ["analysis", /分析|报表|趋势|指标|消费|统计.*数据/],
     ["study", /讲清楚|解释|什么是|原理|递归|梯度|学习/],
     ["product", /规划|产品|平台|商业模式|用户故事/]
@@ -644,13 +683,13 @@ function buildPrompt(){
     if(detected !== currentScene){ currentScene = detected; clearCompare(); renderScenes(); }
   }
   const s = SCENES[currentScene];
-  els.role.value = s.role;
+  els.role.value = sceneField(s.role, need);
   els.task.value = "请完成以下任务：" + need;
-  els.context.value = s.context;
-  els.format.value = s.format;
-  exampleItems = parseExampleString(s.example);
+  els.context.value = sceneField(s.context, need);
+  els.format.value = sceneField(s.format, need);
+  exampleItems = parseExampleString(sceneField(s.example, need));
   renderExampleList();
-  els.constraints.value = s.constraints + EFFICIENCY_RULE;
+  els.constraints.value = sceneField(s.constraints, need) + EFFICIENCY_RULE;
   // built 必须先置 true 再刷新：updateAssembled 里会调用 renderQuality，
   // 而 renderQuality 用 built 决定质量自检面板显不显示。此前 built 写在
   // updateAssembled 之后，首次生成时面板被判定为「未构建」而隐藏，

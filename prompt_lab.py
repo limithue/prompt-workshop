@@ -40,6 +40,9 @@ API_KEY = os.environ.get("PW_API_KEY", "").strip()
 MODEL = os.environ.get("PW_MODEL", "deepseek-chat").strip()
 
 # 与网页端 SCENES 保持同一套口径，便于报告里交叉引用
+# 写作场景内部再分体裁：作文/文章类要成篇文字，营销文案要标题备选 + 号召
+ESSAY_RE = re.compile(r"作文|记叙文|散文|读后感|观后感|演讲稿|议论文|说明文|周记|随笔|征文")
+
 SCENES = {
     "general": {
         "label": "通用任务",
@@ -57,9 +60,23 @@ SCENES = {
     },
     "writing": {
         "label": "文案写作",
-        "role": "你是一位资深品牌文案策划，擅长抓住受众心理写有传播力的文字。",
-        "context": "用户需要可直接发布的文案，重视标题吸引力与行动号召。",
-        "format": "输出 3 个备选标题 + 正文（短段）+ 一句行动号召 + 标题适用场景。",
+        "role": lambda need: (
+            "你是一位有经验的语文老师，擅长把生活细节写进文章，反感空泛形容词与口号式结尾。"
+            if ESSAY_RE.search(need) else
+            "你是一位资深品牌文案策划，擅长抓住受众心理写有传播力的文字。"
+        ),
+        "context": lambda need: (
+            "用户要交一篇成篇的文章，需要真实可感的细节与清楚的结构，而不是营销话术。"
+            if ESSAY_RE.search(need) else
+            "用户需要可直接发布的文案，重视标题吸引力与行动号召。"
+        ),
+        # 与网页端一致：写作场景按体裁切换输出格式——作文要成篇文字，营销文案要标题备选 + 号召
+        "format": lambda need: (
+            "按 1) 标题 2) 正文（分 3~4 段，要有具体场景与细节） 3) 写作要点（3 条） 输出；"
+            "不要输出备选标题或行动号召。"
+            if ESSAY_RE.search(need) else
+            "输出 3 个备选标题 + 正文（短段）+ 一句行动号召 + 标题适用场景。"
+        ),
         "constraints": "避免空泛口号与过度夸张；段落简短。",
     },
     "analysis": {
@@ -204,15 +221,24 @@ def estimate_tokens(text: str) -> int:
 def build_prompt(need: str, scene: str, cot: bool = True) -> dict:
     """按六要素拼装结构化提示词，返回 {要素名: 内容}；cot 为真时追加推理过程。"""
     s = SCENES[scene]
+    # 少数场景的字段随需求体裁变化（写作场景：作文 / 营销文案），允许写成函数
+    def pick(key):
+        v = s[key]
+        return v(need) if callable(v) else v
+
+    fmt = pick("format")
+    example = SCENE_EXAMPLES.get(scene, "")
+    if scene == "writing" and ESSAY_RE.search(need):
+        example = "输入：写一篇关于「秋天的校园」的作文\n输出：标题 → 正文（3~4 段） → 写作要点（3 条）"
     prompt = {
-        "role": s["role"],
+        "role": pick("role"),
         # 与网页端一致：只写「请完成以下任务：需求」，不再额外塞「先判断几个子目标」，
         # 否则同一句需求在两端生成的提示词不一样，报告里的对比就失去可比性。
         "task": "请完成以下任务：" + need,
-        "context": s["context"],
-        "format": s["format"],
-        "example": format_example(SCENE_EXAMPLES.get(scene, "")),
-        "constraints": s["constraints"] + EFFICIENCY_RULE,
+        "context": pick("context"),
+        "format": fmt,
+        "example": format_example(example),
+        "constraints": pick("constraints") + EFFICIENCY_RULE,
     }
     if cot:
         prompt["reasoning"] = COT_BY_SCENE.get(scene, DEFAULT_COT)
