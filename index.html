@@ -87,7 +87,7 @@
 
   <section class="card compare">
     <h2><span class="step">3</span>效果对比：同一需求，两种问法</h2>
-    <p class="sub">左边直接用你的大白话；右边用上面生成的六要素提示词。点击按钮让模型分别回答，差异一目了然。</p>
+    <p class="sub">演示模式下这里对照两份提示词（原始 vs 优化后）；切到「真实 API」后，这里展示模型分别对两份提示词的回答，并按五个维度评分。</p>
 
     <div class="sec-panel" id="securityPanel" style="display:none">
       <div class="sec-title">提示注入攻防对照 · 安全场景示例</div>
@@ -116,22 +116,22 @@
     <div class="row" style="margin-top:0">
       <button class="btn primary" id="btnCompare">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5 3 12l5 7M16 5l5 7-5 7"/></svg>
-        开始对比
+        <span id="btnCompareText">开始对比</span>
       </button>
       <span class="hint" id="compareHint">先生成提示词，再点击对比</span>
     </div>
     <div class="api-stat" id="apiStat" style="display:none"></div>
     <div class="cmp-grid" style="margin-top:16px">
       <div class="ans raw">
-        <div class="ans-head">原始问法的回答<span class="tag">直接把需求丢给模型</span></div>
+        <div class="ans-head"><span id="rawHead">原始问法的回答</span><span class="tag" id="rawTag">直接把需求丢给模型</span></div>
         <div class="ans-body" id="rawAns"><div class="empty">等待生成…</div></div>
       </div>
       <div class="ans good">
-        <div class="ans-head">优化后提示词的回答<span class="tag">六要素提示词</span></div>
+        <div class="ans-head"><span id="goodHead">优化后提示词的回答</span><span class="tag" id="goodTag">六要素提示词</span></div>
         <div class="ans-body" id="goodAns"><div class="empty">等待生成…</div></div>
       </div>
     </div>
-    <p class="hint" style="margin-top:10px">两栏放的是<b>回答</b>，不是提示词本身：原始提示词就是你第 1 步写的那句大白话，优化后提示词是第 2 步底部那段六要素全文（可点「复制提示词」对照）。</p>
+    <p class="hint" id="compareNote" style="margin-top:10px">两栏放的是<b>回答</b>，不是提示词本身：原始提示词就是你第 1 步写的那句大白话，优化后提示词是第 2 步底部那段六要素全文（可点「复制提示词」对照）。</p>
 
     <div class="cmp-score" id="cmpScore" style="display:none">
       <div class="score-panel raw-panel">
@@ -173,8 +173,8 @@
       <p><b>8. 分步推理（Chain-of-Thought）</b>：可选开关，要求模型先把关键判断拆成步骤、写明依据与取舍，再落到结论；对应文献中通过显式推理链提升复杂任务可靠性的 CoT 思想。写作、翻译等只需成稿的场景可关闭，避免多余推理占用篇幅。</p>
       <p><b>9. 多示例上下文学习（Few-shot）</b>：参考示例支持添加多条「输入 → 输出」样例，模型据此归纳风格、结构与边界，而不是只靠一句抽象要求；对应 In-context Learning，示例越多越能稳定复现期望格式。注意示例是<b>同类任务的样板</b>，不必与你的需求同题——它属于优化后提示词的第五个要素，作用是规定输出形态，而不是复述需求。</p>
       <p><b>10. 提示注入攻防对照</b>：安全场景并排呈现「未设防问法（被夹带指令劫持、回显系统提示）」与「设防提示词（把输入当数据、分离指令、拒绝泄露）」，对应提示工程中的安全与鲁棒性方向，可直观看到分层与校验带来的差别。</p>
-      <p><b>演示模式怎么工作</b>：它不调用任何模型。系统先用规则引擎把需求按「并 / 、 / ，」这类连接词切成子目标，再按关键词匹配内置场景模板（「步数 / 周报」给周报代码、「质数」给判定函数），没命中就给通用骨架；两份回答都是这样拼出来的，所以完全离线、结果稳定可复现。评分同样不是模型判断，而是对文本做特征统计：字符数、编号分点数、代码块是否真有实质内容、需求片段覆盖率、是否在复述需求等。正因如此，演示模式只适合展示「结构差异」，不适合评价模型的真实能力——真实效果请切到「真实 API」。</p>
-      <p><b>运行说明</b>：演示模式完全离线，双击 <code>index.html</code> 即可打开；真实 API 模式兼容 OpenAI Chat Completions 接口。直连模式密钥保存在本机浏览器，代理模式由本地服务端保管密钥、不下发前端——两种方式都不会把密钥写入代码或提交仓库。</p>
+      <p><b>演示模式怎么工作</b>：它不调用模型，也<b>不生成回答</b>。六要素提示词由规则引擎生成——需求原句填进「任务」，再按所选场景填入预置的角色 / 背景 / 输出格式 / 参考示例 / 约束，并附上「高效输出要求」；写作场景还会按体裁（作文 / 营销文案）切换模板。对比区在演示模式下展示的是两份提示词的对照与字数 / token 差异。<b>任何「回答」都必须来自真实模型</b>：切到「真实 API」后，系统把原始提示词与优化后提示词分别发给模型，并排展示两份回答，评分也是对真实回答的文本做特征统计（编号分点、小标题、代码块实质、需求片段覆盖率、是否在复述需求等）。</p>
+      <p><b>运行说明</b>：演示模式完全离线，双击 <code>index.html</code> 即可打开，适合生成提示词与课堂讲解结构；效果对比与评分需要真实模型，兼容 OpenAI Chat Completions 接口。直连模式密钥保存在本机浏览器，代理模式由本地服务端保管密钥、不下发前端——两种方式都不会把密钥写入代码或提交仓库。</p>
     </div>
   </details>
 
