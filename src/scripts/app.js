@@ -433,6 +433,10 @@ let mode = "demo";
 let built = false;
 // 上一次对比的原始需求与两份回答，用于按真实文本打分
 let lastRun = {raw:"", good:"", need:""};
+// 对比的「代次」：每次发起对比或清空结果都会 +1。演示模式的打字动画是
+// 逐行 setTimeout/interval 追加的，切换场景后旧动画若不停，会把上一个场景的
+// 回答继续写进新场景的回答面板，随后还会渲染出一张 0 分的评分表。
+let runSeq = 0;
 // 是否启用分步推理（CoT）；参考示例为可增删的多条 few-shot 列表
 let cotEnabled = true;
 let exampleItems = []; // [{input, output}]
@@ -758,6 +762,7 @@ function computeCmpScores(){
 // 清空上一次对比结果：场景切换、需求修改或换示例后，旧回答/评分属于旧需求，
 // 必须一并清掉，避免左侧弱回答与右侧优化回答和当前场景对不上。
 function clearCompare(){
+  runSeq++; // 让仍在进行的打字动画与后续渲染全部作废
   lastRun = {raw:"", good:"", need:""};
   const rawBox = $("rawAns"), goodBox = $("goodAns");
   if(rawBox) rawBox.innerHTML = '<div class="empty">等待生成…</div>';
@@ -1005,6 +1010,7 @@ async function runCompare(){
   }
   const prompt = assembleText();
   const s = SCENES[currentScene];
+  const mySeq = ++runSeq; // 本次对比的代次，后续每一步都要确认没被场景切换作废
   const rawBox = $("rawAns"), goodBox = $("goodAns");
   rawBox.innerHTML = '<span class="spin"></span>模型正在思考…';
   goodBox.innerHTML = '<span class="spin"></span>模型正在思考…';
@@ -1014,11 +1020,13 @@ async function runCompare(){
   try{
     if(mode === "demo"){
       await new Promise(r=>setTimeout(r, 700));
+      if(mySeq !== runSeq) return; // 等待期间已切换场景/清空需求，本次结果作废
       const raw = s.raw(need);
       const good = s.good(need);
       lastRun = {raw: raw, good: good, need: need};
-      await typeIn(rawBox, raw);
-      await typeIn(goodBox, good);
+      await typeIn(rawBox, raw, mySeq);
+      if(mySeq !== runSeq) return;
+      await typeIn(goodBox, good, mySeq);
     }else{
       const c = loadCfg();
       if(!c.key){
@@ -1028,14 +1036,17 @@ async function runCompare(){
         callAPI([{role:"user",content:need}]),
         callAPI([{role:"system",content:prompt},{role:"user",content:need}])
       ]);
+      if(mySeq !== runSeq) return;
       lastRun = {raw: a, good: b, need: need};
       rawBox.innerHTML = renderAnswer(a);
       goodBox.innerHTML = renderAnswer(b);
     }
+    if(mySeq !== runSeq) return;
     $("compareHint").textContent = "对比完成：右侧回答通常更有结构、更具体";
     renderCmpScore();
     $("exportRow").style.display = "";
   }catch(err){
+    if(mySeq !== runSeq) return;
     rawBox.innerHTML = '<div class="empty">生成失败：' + escapeHtml(err.message) + '</div>';
     goodBox.innerHTML = '<div class="empty">生成失败：' + escapeHtml(err.message) + '</div>';
     $("compareHint").textContent = "生成失败，请检查设置后重试";
@@ -1045,18 +1056,24 @@ async function runCompare(){
   }
 }
 
-function typeIn(box, text){
+// 逐行打字动画。seq 用于中止：调用方切换场景后 runSeq 变大，这里立刻停下，
+// 不再往已经清空的面板里追加旧回答。每写一行把面板滚到底部，否则长回答
+// 后面的内容会打字完却停在可视区之外，看起来像「卡住不出字」。
+function typeIn(box, text, seq){
   return new Promise(resolve=>{
     const lines = text.split("\n");
     let i = 0;
     box.innerHTML = "";
     const timer = setInterval(()=>{
+      if(seq !== runSeq){ clearInterval(timer); resolve(); return; }
       if(i >= lines.length){
         clearInterval(timer);
+        box.scrollTop = box.scrollHeight;
         resolve();
         return;
       }
       box.innerHTML += (i ? "<br>" : "") + renderAnswer(lines[i]);
+      box.scrollTop = box.scrollHeight;
       i++;
     }, 45);
   });
