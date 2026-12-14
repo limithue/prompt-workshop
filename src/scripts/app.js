@@ -773,9 +773,35 @@ function clearCompare(){
   $("goodScoreTotal").textContent = "0";
   $("cmpScore").style.display = "none";
   $("exportRow").style.display = "none";
+  renderApiStat();
   const hl = $("diffHl");
   if(hl) hl.style.display = "none";
   $("compareHint").textContent = "提示词已生成，点击左侧按钮开始对比";
+}
+
+// —— 真实 API 调用的过程信息：耗时与 token 用量 ——
+// 演示模式没有真实调用，这块整体隐藏，免得把本地模板回答说成「接口返回」。
+function fmtUsage(usage){
+  const n = v => (typeof v === "number" ? v : "—");
+  return "prompt " + n(usage && usage.prompt_tokens) +
+    " / completion " + n(usage && usage.completion_tokens) +
+    " / total " + n(usage && usage.total_tokens);
+}
+
+function fmtCallText(label, ms, usage){
+  const cost = typeof ms === "number" ? (ms / 1000).toFixed(1) + " 秒" : "耗时未记录";
+  return label + "耗时 " + cost + "，token " + fmtUsage(usage);
+}
+
+function renderApiStat(){
+  const el = $("apiStat");
+  if(!el) return;
+  const api = lastRun.api;
+  if(mode !== "api" || !api){ el.style.display = "none"; el.textContent = ""; return; }
+  el.style.display = "";
+  el.innerHTML = "<b>本次真实调用</b> · 模型 " + escapeHtml(api.model || "未记录") +
+    "<br>" + escapeHtml(fmtCallText("原始提示词：", api.rawMs, api.rawUsage)) +
+    "<br>" + escapeHtml(fmtCallText("优化后提示词：", api.goodMs, api.goodUsage));
 }
 
 function renderCmpScore(){
@@ -822,8 +848,13 @@ function renderDiffHl(){
   }else{
     verdict = "两者得分接近，可从输出格式或约束条件再做调整";
   }
+  // 说明文字要跟着当前模式走：真实 API 模式下再说「回答由本地模板生成」就是错的
+  const note = mode === "api"
+    ? "说明：两份回答均来自真实模型调用" + (lastRun.api && lastRun.api.model ? "（" + escapeHtml(lastRun.api.model) + "）" : "") +
+      "，分数按回答文本的结构特征计算，仅作同题对照参考，不代表模型能力的绝对水平。"
+    : "说明：演示模式的回答由本地模板生成（已按当前需求拆解子目标），用于呈现结构差异；真实模型效果请切换到「真实 API」。";
   hl.innerHTML = "<b>对比结果：</b>原始问法回答 " + rawLen + " 字、综合 " + rawAvg + " 分；优化后提示词回答 " + goodLen +
-    " 字、综合 " + goodAvg + " 分。" + verdict + "。<br><span class=\"hl-note\">说明：演示模式的回答由本地模板生成（已按当前需求拆解子目标），用于呈现结构差异；真实模型效果请切换到「真实 API」。</span>";
+    " 字、综合 " + goodAvg + " 分。" + verdict + "。<br><span class=\"hl-note\">" + note + "</span>";
 }
 
 function getResultText(){
@@ -850,6 +881,15 @@ function getResultText(){
       text += "| " + d.name + " | " + d.score + " | " + scores.good[i].score + " |\n";
     });
     text += "| **综合得分** | **" + avg(scores.raw) + "** | **" + avg(scores.good) + "** |\n";
+  }
+  // 真实调用时补一段调用信息：模型名、两次请求各自的耗时与 token 用量，
+  // 让实验报告里的「确实调用了模型、成本多少」有据可查。
+  if(lastRun.api){
+    const api = lastRun.api;
+    text += "\n【调用信息】\n\n" +
+      "- 模型：" + (api.model || "未记录") + "\n" +
+      "- " + fmtCallText("原始提示词：", api.rawMs, api.rawUsage) + "\n" +
+      "- " + fmtCallText("优化后提示词：", api.goodMs, api.goodUsage) + "\n";
   }
   return text;
 }
@@ -924,6 +964,7 @@ function setMode(m){
       st.innerHTML = "当前为<b>真实 API 模式</b>：将使用 " + escapeHtml(c.model||"默认模型") + " 分别回答原始提示词与优化后提示词。";
     }
   }
+  renderApiStat(); // 切回演示模式时隐藏上一次真实调用的耗时/token 信息
 }
 
 function escapeHtml(s){
@@ -938,9 +979,12 @@ function renderAnswer(text){
 
 // 单次请求：负责一次 fetch + 状态/格式校验。可重试的错误（网络层失败、5xx、429）抛出
 // 带 retryable 标记，交给 callAPI 重试；其余错误直接抛出。
+// 返回 {content, usage, latencyMs}：usage 与耗时用于在页面与导出报告里核对
+// 「这次调用到底花了多少 token、用了多久」，比只看回答长短更有说服力。
 async function requestOnce(url, c, messages){
   const ctrl = new AbortController();
   const timer = setTimeout(()=>ctrl.abort(), 60000); // 60 秒超时，避免接口卡死时无限等待
+  const started = Date.now();
   let resp;
   try{
     resp = await fetch(url,{
@@ -970,7 +1014,8 @@ async function requestOnce(url, c, messages){
   }
   if(!resp.ok) throw new Error("HTTP " + resp.status + "：" + (data.error && data.error.message ? data.error.message : text.slice(0,160)));
   if(!data.choices || !data.choices[0]) throw new Error("接口返回格式异常");
-  return data.choices[0].message.content;
+  const msg = data.choices[0].message || {};
+  return {content: msg.content, usage: data.usage || null, latencyMs: Date.now() - started};
 }
 
 async function callAPI(messages){
@@ -981,11 +1026,11 @@ async function callAPI(messages){
   // 最多重试 1 次：仅对可重试错误（网络层失败、超时、5xx、429）生效，避免把业务错误重复请求
   for(let attempt = 0; attempt < 2; attempt++){
     try{
-      const content = await requestOnce(url, c, messages);
-      if(!content || !String(content).trim()){
+      const res = await requestOnce(url, c, messages);
+      if(!res.content || !String(res.content).trim()){
         throw new Error("接口返回了空内容，请检查模型与参数后重试");
       }
-      return content;
+      return res;
     }catch(err){
       lastErr = err;
       if(!err.retryable || attempt === 1) break;
@@ -1037,12 +1082,21 @@ async function runCompare(){
         callAPI([{role:"system",content:prompt},{role:"user",content:need}])
       ]);
       if(mySeq !== runSeq) return;
-      lastRun = {raw: a, good: b, need: need};
-      rawBox.innerHTML = renderAnswer(a);
-      goodBox.innerHTML = renderAnswer(b);
+      // 记下每次调用的耗时与 token 用量，供页面展示与导出报告核对
+      lastRun = {
+        raw: a.content, good: b.content, need: need,
+        api: {
+          model: c.model || "",
+          rawMs: a.latencyMs, goodMs: b.latencyMs,
+          rawUsage: a.usage, goodUsage: b.usage
+        }
+      };
+      rawBox.innerHTML = renderAnswer(a.content);
+      goodBox.innerHTML = renderAnswer(b.content);
     }
     if(mySeq !== runSeq) return;
     $("compareHint").textContent = "对比完成：右侧回答通常更有结构、更具体";
+    renderApiStat();
     renderCmpScore();
     $("exportRow").style.display = "";
   }catch(err){

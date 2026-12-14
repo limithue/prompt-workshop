@@ -157,6 +157,11 @@
 
   .export-row{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px;align-items:center}
 
+  /* 真实 API 调用的耗时与 token 用量 */
+  .api-stat{margin-top:10px;padding:10px 14px;border-radius:10px;font-size:12px;line-height:1.75;
+    background:#eef7ff;border:1px solid #cfe6fa;color:#0b5fa5}
+  .api-stat b{color:#084c86}
+
   /* 安全攻防对照面板 */
   .sec-panel{margin-top:16px;border:1px solid var(--line);border-radius:13px;padding:15px 16px;background:#fafbff}
   .sec-title{font-size:12.5px;font-weight:700;color:var(--ink);margin-bottom:12px}
