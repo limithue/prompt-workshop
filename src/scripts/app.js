@@ -22,10 +22,7 @@ const SCENES = {
     example:"输入：写一个判断闰年的函数\n输出：需求拆解 → 思路（整除规则） → 代码（isLeapYear） → 测试（1900/2000/2024）",
     constraints:"代码需附必要注释；说明运行环境与依赖；不要使用已废弃的 API；不确定时明确说明假设。",
     raw:need=>"```python\n# " + need + "\nprint('done')\n```\n大概这样就能跑，有问题再调试。",
-    good:need=>{
-      const goals = splitGoals(need);
-      return "```python\n" + demoCode(need, goals) + "\n```\n\n要点：\n" + demoEdgeCases(need);
-    }
+    good:need=>"```python\n" + demoCode(need) + "\n```\n\n要点：\n" + demoEdgeCases(need)
   },
   writing:{
     label:"文案写作",
@@ -235,12 +232,16 @@ function demoTranslation(need, topic){
   return "[演示模式说明] 该文本未内置参考译文，请切到「真实 API」获取真实翻译。";
 }
 
-// 按「并 / 、 / ， / 和 / 且」等连接词把需求切成子目标，避免所有需求得到同一段回答
+// 按「并 / 、 / ， / 和 / 且」等连接词把需求切成子目标，避免所有需求得到同一段回答。
+// 用户常把自我介绍与课程背景一起写进来（「我是 XX 学生，我叫 XX，现在要完成 XX 作业」），
+// 这些是背景不是子目标；不加过滤会被当成「步骤 1」「步骤 2」，回答立刻显得荒谬。
 function splitGoals(need){
   const cleaned = String(need || "").replace(/[。？！?!]/g, "").trim();
+  const STATEMENT = /^(?:我是|我叫|本人|我们|咱们|现在|目前|最近|这学期|本学期)/;
   const parts = cleaned.split(/并|、|，|,|；|;|和|且|然后/)
     .map(s=>s.trim())
-    .filter(s=>s.length >= 2);
+    .filter(s=>s.length >= 2)
+    .filter(s=>!STATEMENT.test(s));
   return parts.length >= 2 ? parts.slice(0, 5) : [cleaned];
 }
 
@@ -248,8 +249,11 @@ function goalLines(need){
   return splitGoals(need).map((g, i)=>"- 子目标 " + (i + 1) + "：" + g).join("\n");
 }
 
-// 按需求关键词给出真正可运行的示例代码；没命中关键词时，把子目标写进 TODO 骨架
-function demoCode(need, goals){
+// 按需求关键词给出真正可运行的示例代码；没命中关键词时给通用骨架。
+// 早先这里会把需求切片逐条写成「# 步骤 N：<需求片段>」的注释，需求若不是编程任务
+// （比如「我现在要完成期末大作业选题」），就变成「# 步骤 1：我是 XX 学生」这种
+// 明显不对的回答。现在不再把需求原句塞进代码，只给可改写的骨架并注明未内置。
+function demoCode(need){
   if(/步数|计步|运动|周报|健康/.test(need)){
     return [
       "from collections import defaultdict",
@@ -283,16 +287,23 @@ function demoCode(need, goals){
       "    return True"
     ].join("\n");
   }
-  const todos = goals.map((g, i)=>"    # 步骤 " + (i + 1) + "：" + g).join("\n");
   return [
-    "def solve(payload):",
-    '    """按需求依次完成下面几步，返回汇总结果。"""',
-    todos,
-    "    result = {}",
-    "    return result"
+    "def solve(input_data):",
+    '    """按需求处理输入，返回结构化结果；下面是可直接改写的通用骨架。"""',
+    "    result = []",
+    "    for item in input_data:",
+    "        if item is None:",
+    "            continue",
+    "        result.append(item)",
+    "    return result",
+    "",
+    "",
+    'if __name__ == "__main__":',
+    "    print(solve([]))",
+    "",
+    "# TODO: 演示模式未内置该题目的实现，骨架可直接替换；切到「真实 API」可获得完整代码"
   ].join("\n");
 }
-
 // 边界与测试建议：跟着需求走，避免「质数函数」也提示跨周跨年
 function demoEdgeCases(need){
   if(/质数|素数/.test(need)){
@@ -733,26 +744,52 @@ function scoreAnswer(text, need){
   const body = String(text || "");
   const lines = body.split("\n").filter(l=>l.trim());
   const len = body.length;
-  const pointLines = lines.filter(l=>/^\s*(\d+[.)、]|[-*]\s|Q\d|【)/.test(l)).length;
-  const bullets = (body.match(/^\s*[-*]\s/gm) || []).length;
+  // 结构类特征只看正文：代码块里的 "# 注释" 会被 ^#{1,4}\s 当成 Markdown 标题、
+  // 代码里的 "1." 也会被当成编号分点，等于让「贴一段代码」白拿结构分。
+  const prose = body.replace(/```[\s\S]*?```/g, "");
+  const proseLines = prose.split("\n").filter(l=>l.trim());
+  const pointLines = proseLines.filter(l=>/^\s*(\d+[.)、]|[-*]\s|Q\d|【)/.test(l)).length;
+  const bullets = (prose.match(/^\s*[-*]\s/gm) || []).length;
   const hasCode = /```/.test(body);
-  const sectionCount = (body.match(/【[^】\n]{1,14}】|^#{1,4}\s|\d+\)\s/gm) || []).length;
+  // 代码块的「实质」：只数非空、非注释行。一行 print('done') 或空壳不该拿到
+  // 与完整实现同等的代码分——原始问法最容易在这里蒙混过关，评分差距因此被压平。
+  const codeBody = (body.match(/```[\s\S]*?```/g) || []).join("\n");
+  const codeLines = codeBody.split("\n").filter(l=>{
+    const t = l.trim();
+    return t && !/^```/.test(t) && !/^(#|\/\/)/.test(t);
+  }).length;
+  const codeCredit = hasCode ? Math.min(1, codeLines / 8) : 0;
+  const sectionCount = (prose.match(/【[^】\n]{1,14}】|^#{1,4}\s|\d+\)\s/gm) || []).length;
   const numberCount = (body.match(/\d+/g) || []).length;
   const verbCount = (body.match(/先|再|然后|建议|执行|运行|测试|检查|配置|输出|安装|导入|提交|申请|确认|补充|说明|提供|联系|安排|完成|生成|列出|发送|补齐|谅解/g) || []).length;
-  const optionCount = (body.match(/(?:^|\n)\s*(?:[A-C][.、)]|标题[ABC])/gm) || []).length;
+  const optionCount = (prose.match(/(?:^|\n)\s*(?:[A-C][.、)]|标题[ABC])/gm) || []).length;
   // 「提示：你自己看着改」这类元 advice 不是成品内容，不能算作具体、可用
-  const fillerCount = (body.match(/提示[:：]|你(?:自己|看着)|自己(?:改|数|试|总结|看看)|再改改|就先这么写|大概这个意思|就行了|字数够不够|先试着做做看|希望能帮到你/g) || []).length;
+  const fillerCount = (body.match(/提示[:：]|你(?:自己|看着)|自己(?:改|数|试|总结|看看)|再改改|就先这么写|大概这个意思|大概这样|就行了|字数够不够|先试着做做看|有问题再(?:调试|说|问|找我)|希望能帮到你/g) || []).length;
   const fillerPenalty = Math.min(30, fillerCount * 10);
+  // 复述惩罚：把需求原文抄一遍不等于完成。取需求里连续 15 字片段在回答中的覆盖率，
+  // 覆盖率过半、且回答篇幅主要来自复述（不到需求两倍长）时，扣具体性与可用性。
+  // 「需求忠实度」本身只衡量跑不跑题，会被整句复述刷满，这里补上「有没有产出」。
+  const needClean = String(need || "").replace(/\s+/g, "");
+  let echoPenalty = 0;
+  if(needClean.length >= 24){
+    const bodyClean = body.replace(/\s+/g, "");
+    let hit = 0, total = 0;
+    for(let i = 0; i + 15 <= needClean.length; i += 3){
+      total++;
+      if(bodyClean.indexOf(needClean.slice(i, i + 15)) >= 0) hit++;
+    }
+    if(total && hit / total > 0.6 && bodyClean.length < needClean.length * 2.5) echoPenalty = 1;
+  }
   const clamp = n => Math.max(0, Math.min(100, Math.round(n)));
 
-  const structure = clamp(sectionCount * 18 + pointLines * 5 + (hasCode ? 12 : 0));
-  const concrete = clamp(18 + (hasCode ? 30 : 0) + Math.min(20, numberCount * 4) + Math.min(25, verbCount * 4) + Math.min(15, optionCount * 5) - fillerPenalty);
+  const structure = clamp(sectionCount * 18 + pointLines * 5 + 12 * codeCredit);
+  const concrete = clamp(18 + 30 * codeCredit + Math.min(20, numberCount * 4) + Math.min(25, verbCount * 4) + Math.min(15, optionCount * 5) - fillerPenalty - 25 * echoPenalty);
   // 信息充分度：达到合理篇幅即给高分；超过 1600 字后不再加分并轻微扣分，
   // 避免「堆得越长、代码贴得越多，分数就越高」让冗长回答反超结构化回答。
   const infoBonus = Math.min(100, Math.round(60 + len / 20));
   const infoOver = len > 1600 ? Math.min(20, (len - 1600) / 120) : 0;
-  const info = clamp(infoBonus - fillerPenalty / 2 - infoOver);
-  const usable = clamp(18 + Math.min(36, sectionCount * 12) + Math.min(20, pointLines * 6) + Math.min(12, bullets * 3) + (hasCode ? 20 : 0) + Math.min(10, len / 40) - fillerPenalty - infoOver / 2);
+  const info = clamp(infoBonus - fillerPenalty / 2 - infoOver - 25 * echoPenalty);
+  const usable = clamp(18 + Math.min(36, sectionCount * 12) + Math.min(20, pointLines * 6) + Math.min(12, bullets * 3) + 20 * codeCredit + Math.min(10, len / 40) - fillerPenalty - 20 * echoPenalty - infoOver / 2);
   let fidelity = fidelityScore(body, need);
   // 代码类回答通常用变量名与实现结构表达需求，不会复述需求原文词；
   // 含代码块时忠实度给保底分，避免「跑题判断」误伤围绕主题的实现代码。
