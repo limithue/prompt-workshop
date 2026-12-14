@@ -461,10 +461,8 @@ function buildPrompt(){
   exampleItems = parseExampleString(sceneField(s.example, need));
   renderExampleList();
   els.constraints.value = sceneField(s.constraints, need) + EFFICIENCY_RULE;
-  // built 必须先置 true 再刷新：updateAssembled 里会调用 renderQuality，
-  // 而 renderQuality 用 built 决定质量自检面板显不显示。此前 built 写在
-  // updateAssembled 之后，首次生成时面板被判定为「未构建」而隐藏，
-  // 总分留在 0，非得手动改动任一要素才出现。
+  // built 要在刷新之前置位：updateAssembled 里会按 built 判断要不要刷新对比区的
+  // 提示词评分，顺序反了会出现「已生成提示词但评分仍按未构建处理」。
   built = true;
   updateAssembled();
   renderSecurityPanel();
@@ -518,7 +516,29 @@ function updateAssembled(){
   const text = assembleText();
   $("assembled").value = text;
   if($("tokenStat")) $("tokenStat").textContent = "约 " + estimateTokens(text) + " tokens";
-  renderQuality();
+  // 改任一要素后，若对比区已经出过提示词评分，就地刷新（演示模式评的是提示词，
+  // 编辑后分数应当立即跟着变；真实 API 模式评的是回答，改了提示词就得重新对比）
+  if(mode === "demo" && $("cmpScore") && $("cmpScore").style.display !== "none"){
+    renderPromptScores(assembleText());
+  }
+}
+
+// 演示模式对比区的评分：原始提示词只有「任务」一句，优化后是当前六要素全文。
+// 这是全站唯一一处「提示词评分」，不再另设一份重复的自检面板。
+function renderPromptScores(promptText){
+  const rawQ = elementScores({task: getNeed()});
+  const goodQ = elementScores(currentElementValues());
+  fillScorePanel("rawScoreItems", "rawScoreTotal", rawQ.dims, rawQ.total);
+  fillScorePanel("goodScoreItems", "goodScoreTotal", goodQ.dims, goodQ.total);
+  $("goodScoreDelta").textContent = goodQ.total > rawQ.total ? "（+" + (goodQ.total - rawQ.total) + "）" : "";
+  const hl = $("diffHl");
+  if(hl && hl.style.display !== "none"){
+    hl.innerHTML = "<b>提示词对照：</b>六要素完整度 " + rawQ.total + " → " + goodQ.total +
+      " 分；原始提示词 " + getNeed().length + " 字、约 " + estimateTokens(getNeed()) +
+      " tokens，优化后提示词 " + promptText.length + " 字、约 " + estimateTokens(promptText) + " tokens。" +
+      '<span class="hl-note">演示模式不生成回答——把右侧提示词粘贴到任意大模型即可使用；' +
+      "要看真实模型的回答与五维评分，请切到「真实 API」。</span>";
+  }
 }
 
 // 单个要素的得分：空为 0，按长度分档。早前是「填了就 50、超过 40 字才 70+」，
@@ -551,25 +571,6 @@ function currentElementValues(){
     vals[d.key] = d.key === "example" ? exampleText() : (els[d.key] ? els[d.key].value : "");
   });
   return vals;
-}
-
-// 提示词质量自检：基于六要素填写完整度打分
-function renderQuality(){
-  const box = $("qualityBox");
-  if(!box) return;
-  box.style.display = built ? "" : "none";
-  if(!built) return;
-  const {dims, total} = elementScores(currentElementValues());
-  const items = $("qualityItems");
-  items.innerHTML = "";
-  dims.forEach(d=>{
-    const item = document.createElement("div");
-    item.className = "q-item";
-    item.innerHTML =
-      '<div class="q-row"><span class="q-name">'+d.name+'</span><span class="q-bar"><span class="q-fill" style="width:'+d.score+'%"></span></span><span class="q-score">'+d.score+'</span></div>';
-    items.appendChild(item);
-  });
-  $("qualityTotal").textContent = total;
 }
 
 // 需求忠实度：统计需求中的关键片段有多少出现在回答里。
@@ -1026,20 +1027,10 @@ async function runCompare(){
       goodBox.innerHTML = renderAnswer(prompt);
       // 两份提示词各按六要素打分：原始提示词只有一个「任务」句，得分会明显低，
       // 与右侧六要素全文的差距一眼能看出来。
-      const rawQ = elementScores({task: need});
-      const goodQ = elementScores(currentElementValues());
-      fillScorePanel("rawScoreItems", "rawScoreTotal", rawQ.dims, rawQ.total);
-      fillScorePanel("goodScoreItems", "goodScoreTotal", goodQ.dims, goodQ.total);
-      $("goodScoreDelta").textContent = goodQ.total > rawQ.total ? "（+" + (goodQ.total - rawQ.total) + "）" : "";
       $("cmpScore").style.display = "";
-      const aTok = estimateTokens(need), bTok = estimateTokens(prompt);
-      $("compareHint").textContent = "提示词对照完成：右侧是优化后的六要素全文";
       $("diffHl").style.display = "";
-      $("diffHl").innerHTML = "<b>提示词对照：</b>六要素完整度 " + rawQ.total + " → " + goodQ.total +
-        " 分；原始提示词 " + need.length + " 字、约 " + aTok + " tokens，优化后提示词 " +
-        prompt.length + " 字、约 " + bTok + " tokens。" +
-        '<span class="hl-note">演示模式不生成回答——把右侧提示词粘贴到任意大模型即可使用；' +
-        "要看真实模型的回答与五维评分，请切到「真实 API」。</span>";
+      renderPromptScores(prompt);
+      $("compareHint").textContent = "提示词对照完成：右侧是优化后的六要素全文";
       renderApiStat();
       $("exportRow").style.display = "";
       return;
