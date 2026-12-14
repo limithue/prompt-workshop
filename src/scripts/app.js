@@ -592,8 +592,12 @@ function buildPrompt(){
   exampleItems = parseExampleString(s.example);
   renderExampleList();
   els.constraints.value = s.constraints + EFFICIENCY_RULE;
-  updateAssembled();
+  // built 必须先置 true 再刷新：updateAssembled 里会调用 renderQuality，
+  // 而 renderQuality 用 built 决定质量自检面板显不显示。此前 built 写在
+  // updateAssembled 之后，首次生成时面板被判定为「未构建」而隐藏，
+  // 总分留在 0，非得手动改动任一要素才出现。
   built = true;
+  updateAssembled();
   renderSecurityPanel();
   $("compareHint").textContent = "提示词已生成，点击左侧按钮开始对比";
   toast("已按「" + s.label + "」场景生成六要素提示词");
