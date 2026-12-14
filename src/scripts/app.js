@@ -596,14 +596,21 @@ function fidelityScore(text, need){
     return Math.min(100, Math.round(hit / tokens.size * 100));
   }
 
-  const clean = raw.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, "");
-  if(clean.length < 2) return 0;
+  // 中文为主、夹带英文/数字的需求（ASCII 占比不足六成，走不到上面的英文分支）：
+  // 若直接把整句去标点后做 2 字滑动窗口，「React」「useState」这类词会被拆成
+  // 「Re」「ea」等跨词乱串，回答即使原样复述了这些词也匹配不上、忠实度被低估。
+  // 这里先把连续字母/数字串抽成独立 token，中文部分仍走 2 字 gram，合并算覆盖率。
+  const wordUnits = raw.match(/[A-Za-z]+|\d+/g) || [];
+  const wordTokens = new Set(wordUnits.map(u=>u.toLowerCase()).filter(u=>u.length >= 2));
+  const cn = raw.replace(/[A-Za-z0-9]+/g, "").replace(/[^\u4e00-\u9fa5]/g, "");
   const grams = new Set();
-  for(let i=0; i+2<=clean.length; i++) grams.add(clean.slice(i, i+2));
-  if(!grams.size) return 0;
+  for(let i=0; i+2<=cn.length; i++) grams.add(cn.slice(i, i+2));
+  const units = [...grams, ...wordTokens];
+  if(!units.length) return 0;
+  const lower = body.toLowerCase();
   let hit = 0;
-  grams.forEach(g=>{ if(body.indexOf(g) >= 0) hit++; });
-  return Math.min(100, Math.round(hit / grams.size * 100));
+  units.forEach(u=>{ if(lower.indexOf(u) >= 0) hit++; });
+  return Math.min(100, Math.round(hit / units.length * 100));
 }
 
 // 按回答文本本身打分：结构、具体性、信息量、可用性、需求忠实度，五项各 0-100，综合分取均值
