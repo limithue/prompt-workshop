@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -52,6 +53,13 @@ LOG_LOCK = threading.Lock()
 
 # 允许被托管的静态文件扩展名，避免误把 .git / .env 之类暴露出去
 ALLOWED_STATIC = {".html", ".css", ".js", ".png", ".jpg", ".svg", ".ico", ".woff2"}
+
+# 请求体上限：本服务只转发一次对话请求，正常请求只有几 KB。
+# 不设上限时，一个 Content-Length 极大的请求会被 rfile.read() 整个读进内存，
+# 本机随便一个脚本就能把服务打爆（也是对局域网开放时需要防的）。
+MAX_BODY = 1 << 20  # 1 MB
+# 拒绝请求时最多再丢弃这么多字节，让客户端能把 413 响应读完；超出部分直接关连接。
+MAX_DRAIN = 8 << 20  # 8 MB
 
 
 def _json_bytes(obj) -> bytes:
@@ -113,6 +121,15 @@ class Handler(BaseHTTPRequestHandler):
         from urllib.parse import parse_qs, urlparse
         q = parse_qs(urlparse(self.path).query)
         return {k: v[0] for k, v in q.items()}
+
+    def _discard_body(self, n: int) -> None:
+        """分块丢弃至多 n 字节请求体，内存占用与 body 大小无关。"""
+        remaining = n
+        while remaining > 0:
+            chunk = self.rfile.read(min(65536, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
 
     def log_message(self, fmt: str, *args) -> None:  # 覆盖默认日志，去掉时间戳噪音
         sys.stderr.write("[server] %s - %s\n" % (self.address_string(), fmt % args))
@@ -177,8 +194,29 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._send_json(400, {"error": {"message": "Content-Length 不是合法整数"}})
+            return
+
+        if length < 0:
+            self._send_json(400, {"error": {"message": "Content-Length 非法"}})
+            return
+
+        if length > MAX_BODY:
+            # 不把整个 body 读进内存；先丢弃有限字节再回 413，让客户端能读到这条错误
+            # （若直接关连接，客户端还在写 body 时就被掐断，只能看到「连接重置」）。
+            # 置 close_connection：HTTP/1.1 keep-alive 下，没读完的 body 会被当成
+            # 下一个请求的开头，后续请求全部错位。
+            self.close_connection = True
+            self._discard_body(min(length, MAX_DRAIN))
+            self._send_json(413, {
+                "error": {"message": "请求体过大（上限 %d KB），已拒绝" % (MAX_BODY // 1024)}
+            })
+            return
+
+        try:
             payload = json.loads(self.rfile.read(length) or b"{}")
-        except (ValueError, json.JSONDecodeError):
+        except json.JSONDecodeError:
             self._send_json(400, {"error": {"message": "请求体不是合法 JSON"}})
             return
 
@@ -267,15 +305,25 @@ class Handler(BaseHTTPRequestHandler):
                 "error": {"message": "上游返回 HTTP %d：%s" % (e.code, detail)}
             })
         except urllib.error.URLError as e:
+            # 超时有时会被 urllib 包成 URLError(reason=socket.timeout)，
+            # 这种情况按 504 报，别混进「连不上上游」的 502 里。
+            timed_out = isinstance(e.reason, (socket.timeout, TimeoutError))
             write_log({
-                "model": model, "status": 502, "ok": False,
+                "model": model, "status": 504 if timed_out else 502, "ok": False,
                 "latency_ms": round((time.time() - started) * 1000),
-                "excerpt": excerpt, "error": str(e.reason),
+                "excerpt": excerpt,
+                "error": "timeout 120s" if timed_out else str(e.reason),
             })
-            self._send_json(502, {
-                "error": {"message": "无法连接上游 %s：%s" % (url, e.reason)}
-            })
-        except TimeoutError:
+            if timed_out:
+                self._send_json(504, {"error": {"message": "上游响应超时（120s）"}})
+            else:
+                self._send_json(502, {
+                    "error": {"message": "无法连接上游 %s：%s" % (url, e.reason)}
+                })
+        except (TimeoutError, socket.timeout):
+            # Python 3.10 起 socket.timeout 是 TimeoutError 的别名，3.8/3.9 则是
+            # OSError 的子类、与 TimeoutError 互不继承。只写 TimeoutError 时，
+            # 在 3.8/3.9 上超时会漏到外层，连接被直接掐断、前端只看到「请求超时」。
             write_log({
                 "model": model, "status": 504, "ok": False,
                 "latency_ms": round((time.time() - started) * 1000),
