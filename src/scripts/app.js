@@ -521,27 +521,52 @@ function updateAssembled(){
   renderQuality();
 }
 
+// 单个要素的得分：空为 0，按长度分档。早前是「填了就 50、超过 40 字才 70+」，
+// 六项里经常三项都卡在 50，看不出差别，也不利于说明「哪一项还该补」。
+function scoreField(text){
+  const n = String(text || "").trim().length;
+  if(!n) return 0;
+  if(n < 12) return 35;
+  if(n < 30) return Math.min(70, 50 + Math.round((n - 12) * 1.2));
+  if(n < 60) return Math.min(88, 70 + Math.round((n - 30) * 0.6));
+  return Math.min(100, 88 + Math.round((n - 60) / 5));
+}
+
+// 按六要素给一份「提示词」打分（要素文本 → 各维得分与加权总分）。
+// 抽成函数是为了让「质量自检」和「两份提示词对比」用同一套口径。
+function elementScores(vals){
+  let total = 0;
+  const dims = QUALITY_DIMS.map(d=>{
+    const score = scoreField(vals[d.key] || "");
+    total += Math.round(score * d.weight / 100);
+    return {name:d.name, score};
+  });
+  return {dims, total};
+}
+
+// 当前六要素表单的取值（参考示例取拼接后的文本）
+function currentElementValues(){
+  const vals = {};
+  QUALITY_DIMS.forEach(d=>{
+    vals[d.key] = d.key === "example" ? exampleText() : (els[d.key] ? els[d.key].value : "");
+  });
+  return vals;
+}
+
 // 提示词质量自检：基于六要素填写完整度打分
 function renderQuality(){
   const box = $("qualityBox");
   if(!box) return;
   box.style.display = built ? "" : "none";
   if(!built) return;
+  const {dims, total} = elementScores(currentElementValues());
   const items = $("qualityItems");
   items.innerHTML = "";
-  let total = 0;
-  QUALITY_DIMS.forEach(d=>{
-    const val = d.key === "example" ? exampleText() : (els[d.key] ? els[d.key].value.trim() : "");
-    // 内容越丰富得分越高（按长度+是否含关键标记粗略估计）
-    const filled = val.length > 0;
-    const rich = val.length > 40;
-    const score = filled ? (rich ? Math.min(100, 70 + Math.round(val.length/4)) : 50) : 0;
-    const wScore = Math.round(score * d.weight / 100);
-    total += wScore;
+  dims.forEach(d=>{
     const item = document.createElement("div");
     item.className = "q-item";
     item.innerHTML =
-      '<div class="q-row"><span class="q-name">'+d.name+'</span><span class="q-bar"><span class="q-fill" style="width:'+score+'%"></span></span><span class="q-score">'+score+'</span></div>';
+      '<div class="q-row"><span class="q-name">'+d.name+'</span><span class="q-bar"><span class="q-fill" style="width:'+d.score+'%"></span></span><span class="q-score">'+d.score+'</span></div>';
     items.appendChild(item);
   });
   $("qualityTotal").textContent = total;
@@ -670,6 +695,7 @@ function clearCompare(){
   $("goodScoreItems").innerHTML = "";
   $("rawScoreTotal").textContent = "0";
   $("goodScoreTotal").textContent = "0";
+  if($("goodScoreDelta")) $("goodScoreDelta").textContent = "";
   $("cmpScore").style.display = "none";
   $("exportRow").style.display = "none";
   renderApiStat();
@@ -711,10 +737,13 @@ function renderCmpScore(){
   const scores = computeCmpScores();
   fillScorePanel("rawScoreItems", "rawScoreTotal", scores.raw);
   fillScorePanel("goodScoreItems", "goodScoreTotal", scores.good);
+  const avgOf = arr => arr.length ? Math.round(arr.reduce((a,d)=>a+d.score,0)/arr.length) : 0;
+  const gap = avgOf(scores.good) - avgOf(scores.raw);
+  if($("goodScoreDelta")) $("goodScoreDelta").textContent = gap > 0 ? "（+" + gap + "）" : "";
   renderDiffHl();
 }
 
-function fillScorePanel(itemsId, totalId, dims){
+function fillScorePanel(itemsId, totalId, dims, totalOverride){
   const box = $(itemsId);
   box.innerHTML = "";
   let total = 0;
@@ -726,8 +755,10 @@ function fillScorePanel(itemsId, totalId, dims){
       '<span class="s-name">'+d.name+'</span><span class="s-bar"><span class="s-fill" style="width:'+d.score+'%"></span></span><span class="s-val">'+d.score+'</span>';
     box.appendChild(item);
   });
-  // 各项各 100 分，综合分取平均，保证与界面上的「/ 100」一致
-  $(totalId).textContent = dims.length ? Math.round(total / dims.length) : 0;
+  // 回答的五个维度等权，取平均；提示词的六要素有各自的权重，由调用方传入 totalOverride
+  $(totalId).textContent = typeof totalOverride === "number"
+    ? totalOverride
+    : (dims.length ? Math.round(total / dims.length) : 0);
 }
 
 function renderDiffHl(){
@@ -886,6 +917,9 @@ function updateCompareHeaders(){
   $("goodHead").textContent = demo ? "优化后提示词（六要素全文）" : "优化后提示词的回答";
   $("goodTag").textContent = demo ? "结构化输入" : "六要素提示词";
   $("btnCompareText").textContent = demo ? "对比两份提示词" : "开始对比";
+  // 评分面板的标题也要跟着变：演示模式评的是「提示词」，API 模式评的是「回答」
+  if($("rawScoreTitle")) $("rawScoreTitle").textContent = demo ? "原始提示词（大白话）" : "原始问法的回答";
+  if($("goodScoreTitle")) $("goodScoreTitle").textContent = demo ? "优化后提示词（六要素）" : "优化后提示词的回答";
   $("compareNote").innerHTML = demo
     ? "演示模式不生成回答——这里对照的是两份提示词本身。回答与评分必须来自真实模型，请切到「真实 API」。"
     : "两栏放的是<b>回答</b>，不是提示词本身：原始提示词就是你第 1 步写的那句大白话，优化后提示词是第 2 步底部那段六要素全文（可点「复制提示词」对照）。";
@@ -990,14 +1024,22 @@ async function runCompare(){
       lastRun = {raw:"", good:"", need:""};
       rawBox.innerHTML = renderAnswer(need);
       goodBox.innerHTML = renderAnswer(prompt);
+      // 两份提示词各按六要素打分：原始提示词只有一个「任务」句，得分会明显低，
+      // 与右侧六要素全文的差距一眼能看出来。
+      const rawQ = elementScores({task: need});
+      const goodQ = elementScores(currentElementValues());
+      fillScorePanel("rawScoreItems", "rawScoreTotal", rawQ.dims, rawQ.total);
+      fillScorePanel("goodScoreItems", "goodScoreTotal", goodQ.dims, goodQ.total);
+      $("goodScoreDelta").textContent = goodQ.total > rawQ.total ? "（+" + (goodQ.total - rawQ.total) + "）" : "";
+      $("cmpScore").style.display = "";
       const aTok = estimateTokens(need), bTok = estimateTokens(prompt);
       $("compareHint").textContent = "提示词对照完成：右侧是优化后的六要素全文";
       $("diffHl").style.display = "";
-      $("diffHl").innerHTML = "<b>提示词对照：</b>原始提示词 " + need.length + " 字、约 " + aTok +
-        " tokens；优化后提示词 " + prompt.length + " 字、约 " + bTok + " tokens。" +
+      $("diffHl").innerHTML = "<b>提示词对照：</b>六要素完整度 " + rawQ.total + " → " + goodQ.total +
+        " 分；原始提示词 " + need.length + " 字、约 " + aTok + " tokens，优化后提示词 " +
+        prompt.length + " 字、约 " + bTok + " tokens。" +
         '<span class="hl-note">演示模式不生成回答——把右侧提示词粘贴到任意大模型即可使用；' +
         "要看真实模型的回答与五维评分，请切到「真实 API」。</span>";
-      $("cmpScore").style.display = "none";
       renderApiStat();
       $("exportRow").style.display = "";
       return;
