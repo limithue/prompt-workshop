@@ -441,10 +441,26 @@ let runSeq = 0;
 let cotEnabled = true;
 let exampleItems = []; // [{input, output}]
 let exampleListEl = null;
+// 上一次由程序写进需求框的示例文本。场景 chip 只在「需求框为空」或「内容仍是
+// 上一次自动填入的示例」时才换成新场景的示例；用户自己敲的需求一律保留，
+// 否则选个场景就把刚写好的需求冲掉，等于白写。
+let autoFilledNeed = "";
 
 const $ = id => document.getElementById(id);
 const els = {};
 FIELDS.forEach(f=>{ els[f.key] = null; });
+
+// 程序写入需求框（示例填充）：同时记下写了什么，便于判断用户后来有没有改过。
+function setNeedValue(text){
+  $("need").value = text;
+  autoFilledNeed = text;
+}
+
+// 需求框是否还没被用户动过：空的，或内容仍是上一次自动填入的示例。
+function needUntouched(){
+  const cur = $("need").value.trim();
+  return !cur || cur === autoFilledNeed.trim();
+}
 
 function toast(msg){
   const t = $("toast");
@@ -465,7 +481,10 @@ function renderScenes(){
     b.onclick = ()=>{
       currentScene = k;
       sceneAuto = false; // 用户手动选了场景，尊重其选择
-      $("need").value = SCENE_NEED[k] || $("need").value; // 填入该场景示例需求，保持场景/需求一致
+      // 只在该换的时候才填示例需求：需求框空着、或仍是上次自动填入的示例，
+      // 就换成当前场景的示例；用户已经自己写了需求，则原样保留，不覆盖。
+      const sample = SCENE_NEED[k];
+      if(sample && needUntouched()) setNeedValue(sample);
       clearCompare(); // 旧对比结果属于上一个场景，先清空避免错配
       renderScenes();
       buildPrompt();
@@ -1156,12 +1175,15 @@ function init(){
   renderScenes();
   renderFields();
   $("need").value = "帮我写一个能统计每天步数、并生成每周运动周报的功能，要能分享给朋友看。";
+  autoFilledNeed = $("need").value; // 初始这句也是示例，选场景时可以替换
   setMode("demo");
   buildPrompt();
 
   $("btnBuild").onclick = buildPrompt;
-  // 需求文本被改动后，上一次对比回答不再对应新需求，清空过期结果
+  // 需求文本被改动后，上一次对比回答不再对应新需求，清空过期结果；
+  // 同时把「自动填入」标记清掉，此后再选场景不会覆盖用户写的需求。
   $("need").addEventListener("input", ()=>{
+    autoFilledNeed = "";
     if(lastRun.raw || lastRun.good) clearCompare();
   });
   $("cotToggle").onchange = e=>{ cotEnabled = e.target.checked; updateAssembled(); };
@@ -1169,7 +1191,7 @@ function init(){
   $("btnCompare").onclick = runCompare;
   $("btnExample").onclick = ()=>{
     const ex = EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)];
-    $("need").value = ex.need;
+    setNeedValue(ex.need);
     sceneAuto = false; // 随机示例自带场景，避免被自动匹配覆盖
     currentScene = ex.scene;
     clearCompare();
