@@ -635,10 +635,17 @@ function scoreAnswer(text, need){
     return t && !/^```/.test(t) && !/^(#|\/\/)/.test(t);
   }).length;
   const codeCredit = hasCode ? Math.min(1, codeLines / 8) : 0;
-  const sectionCount = (prose.match(/【[^】\n]{1,14}】|^#{1,4}\s|\d+\)\s/gm) || []).length;
+  // 「1）xxx」这类短编号是并列选项，不是分节标题；结构分节只认
+  // 方括号小节、Markdown 标题、以及「数字 + 冒号」这种更像大纲的写法。
+  // 避免选项多的回答被误记成「结构完整」，抢走本属于具体性的分。
+  const sectionCount = (prose.match(/【[^】\n]{1,14}】|^#{1,4}\s|\d+[:：]\s/gm) || []).length;
   const numberCount = (body.match(/\d+/g) || []).length;
   const verbCount = (body.match(/先|再|然后|建议|执行|运行|测试|检查|配置|输出|安装|导入|提交|申请|确认|补充|说明|提供|联系|安排|完成|生成|列出|发送|补齐|谅解/g) || []).length;
-  const optionCount = (prose.match(/(?:^|\n)\s*(?:[A-C][.、)]|标题[ABC])/gm) || []).length;
+  // 选项识别覆盖三种并列写法：大写字母「A. / B、」、数字编号「1. / 1） / 1、」、
+  // 中文序数「方案一 / 选项1」。此前只认 A-C，中文回答常用的数字编号选项被漏掉，
+  // 且这些「1）xxx」还会被 sectionCount 的 \d+\)\s 误当结构分节，把具体性记错到结构分。
+  const optionCount = (prose.match(/(?:^|\n)\s*(?:[A-C][.、)）]|标题[ABC]|\d+[.、)）])/gm) || []).length
+    + (prose.match(/(?:方案|选项|建议)[一二三四五六七1-9]/g) || []).length;
   // 「提示：你自己看着改」这类元 advice 不是成品内容，不能算作具体、可用
   const fillerCount = (body.match(/提示[:：]|你(?:自己|看着)|自己(?:改|数|试|总结|看看)|再改改|就先这么写|大概这个意思|大概这样|就行了|字数够不够|先试着做做看|有问题再(?:调试|说|问|找我)|希望能帮到你/g) || []).length;
   const fillerPenalty = Math.min(30, fillerCount * 10);
