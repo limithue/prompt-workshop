@@ -892,7 +892,12 @@ function loadCfg(){
   const defaults = Object.assign({}, PROVIDERS.deepseek, {temperature: 0.7});
   try{
     const raw = localStorage.getItem(CFG_KEY);
-    return raw ? Object.assign({}, defaults, JSON.parse(raw)) : defaults;
+    if(!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    // 配置必须是普通对象：读到数组或字符串等畸形值时，Object.assign 会产出
+    // 数字键/字符串展开的假配置，c.key 取到 undefined 却仍被当成「已配置」误导用户。
+    if(!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaults;
+    return Object.assign({}, defaults, parsed);
   }catch(e){ return defaults; }
 }
 function saveCfg(cfg){
@@ -993,12 +998,27 @@ async function requestOnce(url, c, messages){
   const text = await resp.text();
   let data;
   try{ data = JSON.parse(text); }catch(e){ throw new Error("接口返回非 JSON：" + text.slice(0,160)); }
+  // 从错误体里取人类可读的原因：各网关 `error` 可能是对象（{"message":...}）、
+  // 也可能是字符串（{"error":"Invalid API key"}），统一抽成字符串再回显，
+  // 避免 `data.error.message` 在字符串上取到 undefined 而丢掉真实原因。
+  const errMsg = (()=>{
+    const e = data && data.error;
+    if(!e) return "";
+    if(typeof e === "string") return e;
+    if(e.message) return e.message;
+    if(e.msg) return e.msg;
+    return JSON.stringify(e);
+  })();
   // 5xx 服务端故障、429 限流是瞬时问题，重试一次通常能恢复
   if(resp.status >= 500 || resp.status === 429){
-    const e = new Error("HTTP " + resp.status + "：" + (data.error && data.error.message ? data.error.message : text.slice(0,160)));
+    const e = new Error("HTTP " + resp.status + (errMsg ? "：" + errMsg : ""));
     e.retryable = true; throw e;
   }
-  if(!resp.ok) throw new Error("HTTP " + resp.status + "：" + (data.error && data.error.message ? data.error.message : text.slice(0,160)));
+  // 401 / 403 通常是密钥无效或没有权限，单独点明，避免用户当成网络问题反复重试
+  if(resp.status === 401 || resp.status === 403){
+    throw new Error("鉴权失败（HTTP " + resp.status + "），请检查 API Key 是否有效、是否有该模型的调用权限" + (errMsg ? "：" + errMsg : ""));
+  }
+  if(!resp.ok) throw new Error("HTTP " + resp.status + (errMsg ? "：" + errMsg : text.slice(0,160)));
   if(!data.choices || !data.choices[0]) throw new Error("接口返回格式异常");
   const msg = data.choices[0].message || {};
   return {content: msg.content, usage: data.usage || null, latencyMs: Date.now() - started};
