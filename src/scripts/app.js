@@ -639,7 +639,11 @@ function scoreAnswer(text, need){
   // 方括号小节、Markdown 标题、以及「数字 + 冒号」这种更像大纲的写法。
   // 避免选项多的回答被误记成「结构完整」，抢走本属于具体性的分。
   const sectionCount = (prose.match(/【[^】\n]{1,14}】|^#{1,4}\s|\d+[:：]\s/gm) || []).length;
-  const numberCount = (body.match(/\d+/g) || []).length;
+  // 数字也是「具体可执行」的信号，但只数正文里的数字：代码块里的数组下标、
+  // range(10)、时间戳、十六进制常量等一堆数字会把 numberCount 撑高，等于让
+  // 「贴一段代码」像 codeCredit 要防的那样反过来白拿具体性分；与 pointLines/
+  // bullets/sectionCount/optionCount 一致，统一用去掉代码块的 prose 统计。
+  const numberCount = (prose.match(/\d+/g) || []).length;
   // 动词只认「祈使可执行动作」。原来混入的「谅解/说明/补充/确认/联系/安排/申请/补齐」
   // 多为礼貌客套或叙述用语（如「请谅解」「需要补充说明的是」「已确认无误」），
   // 并不代表回答给出一件可做的事，却各占一个动词名额让「具体可执行」虚高；
