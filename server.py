@@ -230,10 +230,26 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(messages, list) or not messages:
             self._send_json(400, {"error": {"message": "messages 必须是非空数组"}})
             return
+        # role 只允许上游认识的取值，content 只接受字符串：脏数据会在上游
+        # 报一个更晦涩的 400，或（content 传列表/数字时）被当作合法请求转发
+        # 白花一次调用，还不如在本地一步拦截、指明是第几条消息。
+        ALLOWED_ROLES = {"system", "user", "assistant", "tool", "developer"}
         for i, m in enumerate(messages):
-            if not isinstance(m, dict) or not m.get("role") or not m.get("content"):
+            if not isinstance(m, dict):
                 self._send_json(400, {
-                    "error": {"message": "第 %d 条消息缺少 role 或 content" % (i + 1)}
+                    "error": {"message": "第 %d 条消息不是对象" % (i + 1)}
+                })
+                return
+            role = m.get("role")
+            content = m.get("content")
+            if role not in ALLOWED_ROLES:
+                self._send_json(400, {
+                    "error": {"message": "第 %d 条消息 role 非法：%r" % (i + 1, role)}
+                })
+                return
+            if not isinstance(content, str) or not content:
+                self._send_json(400, {
+                    "error": {"message": "第 %d 条消息 content 必须是非空字符串" % (i + 1)}
                 })
                 return
 
