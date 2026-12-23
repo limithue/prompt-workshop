@@ -85,6 +85,20 @@
           <span class="hint">关闭后提示词不再要求模型展开推理过程，适合只需成稿的写作/翻译场景。</span>
         </div>
       </details>
+
+      <div class="advice" id="advice" style="display:none">
+        <div class="advice-head">提示词诊断<span class="advice-badge" id="adviceBadge"></span></div>
+        <div class="advice-cols">
+          <div>
+            <div class="advice-sub">最该补的要素（随编辑实时刷新）</div>
+            <div class="advice-item" id="weakAdvice"></div>
+          </div>
+          <div>
+            <div class="advice-sub">安全加固（按需一键补上，对应提示注入 / 数据泄露 / 幻觉 / 隐私）</div>
+            <div id="secChecks"></div>
+          </div>
+        </div>
+      </div>
     </section>
   </div>
 

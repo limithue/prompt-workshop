@@ -164,6 +164,21 @@
     background:#eef7ff;border:1px solid #cfe6fa;color:#0b5fa5}
   .api-stat b{color:#084c86}
 
+  /* 提示词诊断：最弱要素 + 安全自检（一键补约束） */
+  .advice{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff}
+  .advice-head{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#374151;margin-bottom:10px}
+  .advice-badge{margin-left:auto;font-size:11px;font-weight:600;color:var(--brand);background:var(--brand-soft);padding:2px 9px;border-radius:999px}
+  .advice-cols{display:grid;grid-template-columns:1fr 1.35fr;gap:14px}
+  .advice-sub{font-size:12px;font-weight:600;color:#4b5563;margin-bottom:6px}
+  .advice-item{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.65;color:#4b5563;padding:5px 0;border-top:1px dashed #edf0f7}
+  .advice-item:first-child{border-top:0}
+  .a-status{flex-shrink:0;width:16px;height:16px;border-radius:50%;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;background:var(--raw-soft);color:var(--raw);margin-top:2px}
+  .advice-item.ok .a-status{background:var(--good-soft);color:var(--good)}
+  .advice-item.ok{color:#6b7280}
+  .a-dim{display:inline-block;flex-shrink:0;font-size:11px;font-weight:700;color:var(--raw);background:var(--raw-soft);padding:1px 7px;border-radius:999px;margin-right:2px}
+  .a-fix{flex-shrink:0;margin-left:auto;border:1px solid #c9c4ff;background:var(--brand-soft);color:var(--brand);border-radius:7px;padding:2px 9px;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit}
+  .a-fix:hover{background:var(--brand);color:#fff;border-color:var(--brand)}
+
   /* 安全攻防对照面板 */
   .sec-panel{margin-top:16px;border:1px solid var(--line);border-radius:13px;padding:15px 16px;background:#fafbff}
   .sec-title{font-size:12.5px;font-weight:700;color:var(--ink);margin-bottom:12px}
@@ -207,4 +222,4 @@
   /* 差异说明里的小字备注 */
   .hl-note{display:block;margin-top:7px;font-size:11.5px;color:#8b93a1;line-height:1.65}
 
-  @media(max-width:960px){.grid{grid-template-columns:1fr}.cmp-grid{grid-template-columns:1fr}.cmp-score{grid-template-columns:1fr}.sec-grid{grid-template-columns:1fr}.ans{height:auto;min-height:300px;max-height:60vh}}
+  @media(max-width:960px){.grid{grid-template-columns:1fr}.cmp-grid{grid-template-columns:1fr}.cmp-score{grid-template-columns:1fr}.sec-grid{grid-template-columns:1fr}.advice-cols{grid-template-columns:1fr}.ans{height:auto;min-height:300px;max-height:60vh}}
