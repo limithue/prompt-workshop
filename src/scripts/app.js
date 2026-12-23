@@ -1173,7 +1173,12 @@ function renderChecks(){
   box.style.display = "";
   const all = [els.role.value, els.task.value, els.context.value, els.steps ? els.steps.value : "",
     els.format.value, exampleText(), els.constraints.value].join("\n");
-  const checks = SEC_CHECKS.map(c=>({name:c.name, tip:c.tip, patch:c.patch, ok:c.re.test(all)}));
+  // 每项防护是独立开关：patch 在约束里即「已开启」，再点一下移除；检测覆盖时不看其他防护的 patch，避免一项顺手把另一项也标成已覆盖
+  const checks = SEC_CHECKS.map(c=>{
+    const myPatch = c.patch;
+    const own = SEC_CHECKS.reduce((t, o)=> o === c ? t : t.split(o.patch).join(""), all);
+    return {name:c.name, tip:c.tip, patch:myPatch, applied:els.constraints.value.indexOf(myPatch) >= 0, ok:c.re.test(own)};
+  });
   // 冲突检查不看自动追加的高效输出要求，只看用户/场景写的约束，避免误报
   const parts = {role:els.role.value, task:els.task.value, context:els.context.value,
     format:els.format.value, constraints:stripCompactEff(stripEff(els.constraints.value)), examples:exampleText()};
@@ -1192,23 +1197,29 @@ function renderChecks(){
     st.className = "a-status";
     st.textContent = c.ok ? "✓" : "!";
     const txt = document.createElement("span");
-    txt.textContent = c.ok ? c.name + "：已覆盖" : c.name + "：" + c.tip;
+    txt.textContent = c.applied
+      ? c.name + "：已开启"
+      : c.ok ? c.name + "：已覆盖" : c.name + "：" + c.tip;
     row.appendChild(st);
     row.appendChild(txt);
-    if(!c.ok){
+    if(c.applied || !c.ok){
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "a-fix";
-      btn.textContent = "一键补上";
-      btn.title = "把这条安全约束追加到「约束条件」";
+      btn.textContent = c.applied ? "关闭" : "开启";
+      btn.title = c.applied ? "从「约束条件」移除这条防护" : "把这条安全防护追加到「约束条件」";
       btn.onclick = ()=>{
         if(!els.constraints) return;
-        const cur = els.constraints.value.trim();
-        if(cur.indexOf(c.patch) < 0){
+        if(c.applied){
+          els.constraints.value = els.constraints.value.split(c.patch).join("").replace(/\n{3,}/g, "\n\n").trim();
+          updateAssembled();
+          toast("已关闭「" + c.name + "」防护");
+        }else{
+          const cur = els.constraints.value.trim();
           els.constraints.value = (cur ? cur + "\n" : "") + c.patch;
+          updateAssembled();
+          toast("已开启「" + c.name + "」防护");
         }
-        updateAssembled();
-        toast("已补上「" + c.name + "」约束");
       };
       row.appendChild(btn);
     }
