@@ -14,7 +14,7 @@
       <span class="logo">提</span>
       <div class="brand-txt">
         <strong>提示词工坊</strong>
-        <small>写一句需求，得到可直接使用、可复用的结构化提示词 · 默认离线，可按需接入模型试跑</small>
+        <small>写一句需求，得到可直接使用、可复用的结构化提示词 · 默认离线，可按需联网更新逻辑或接入模型试跑</small>
       </div>
     </div>
     <div class="top-actions">
@@ -176,6 +176,11 @@
           <div class="advice-sub">安全加固：注入防护 / 防泄露 / 事实与不确定性 / 隐私脱敏，缺失项可一键补进约束；另查互相矛盾的指令（分点 vs 禁列表、追问 vs 禁反问、简洁 vs 详尽）</div>
           <div id="secChecks"></div>
         </div>
+        <div class="row" id="logicRow" style="margin-top:12px">
+          <span class="hint">提示词逻辑：<b id="logicStat">内置 v1</b></span>
+          <button type="button" class="btn sm" id="btnLogicUpd" title="从 GitHub 拉取最新的 prompt-logic.json（推理顺序、高效输出要求、示例隔离说明）">联网更新</button>
+          <button type="button" class="btn sm" id="btnLogicReset" hidden title="丢弃在线逻辑，回到页面内置版本">恢复内置</button>
+        </div>
       </section>
     </div>
 
@@ -188,7 +193,8 @@
         <p><b>带走</b>：「导出 .md」下载当前提示词（YAML 元信息头记录名称、场景、形态、变量）；「导出备份 / 导入文件」用于备份或迁移提示词库与版本历史（JSON 合并去重），也可直接导入 <code>.md</code> / <code>.txt</code> 提示词文件。</p>
         <p><b>自检</b>：下方检查注入防护、防泄露、事实与不确定性、隐私脱敏四类风险，缺失项可点「一键补上」把对应约束追加进提示词；同时检查互相矛盾的指令（如格式要分点、约束又禁止列表），只提示、需手动统一口径。</p>
         <p><b>试运行（可选）</b>：点「试运行」可把当前提示词发到真实模型看效果。推荐先运行 <code>python server.py</code> 并设置 <code>PW_API_KEY</code>，再用 <code>http://127.0.0.1:8000</code> 打开页面，接口选「本地代理」即可，密钥留在服务端；也可选 DeepSeek / OpenAI / 自定义 OpenAI 兼容接口，直接填 Base URL、模型与 API Key。</p>
-        <p><b>隐私</b>：不试运行时全部在浏览器本地完成，不联网；草稿、提示词库与版本历史只保存在本机浏览器。直接对接接口时 API Key 只存本机 localStorage，不会写进草稿、导出文件或备份；请求仅在你点「发送试跑」时发出。右上角可切换深色主题。</p>
+        <p><b>联网更新（可选）</b>：自检区下方显示当前提示词逻辑版本，点「联网更新」会从 GitHub 仓库拉取 <code>prompt-logic.json</code>（推理顺序、高效输出要求、示例隔离说明），校验后存本机缓存并立即按新逻辑重排提示词，失败则继续用当前逻辑；点「恢复内置」可还原。平时不联网，只在你点按钮时才请求。</p>
+        <p><b>隐私</b>：除主动点「联网更新」或「发送试跑」外，全部在浏览器本地完成，不联网；草稿、提示词库与版本历史只保存在本机浏览器。直接对接接口时 API Key 只存本机 localStorage，不会写进草稿、导出文件或备份；请求仅在你点「发送试跑」时发出。右上角可切换深色主题。</p>
       </div>
     </details>
 

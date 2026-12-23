@@ -204,8 +204,115 @@ const COT_BY_SCENE = {
 
 function cotInstruction(){
   if(!cotEnabled) return "";
-  return COT_BY_SCENE[currentScene] ||
+  return (activeLogic().cot || {})[currentScene] ||
     "在内部先理清关键步骤、依据与取舍，再直接给出最终结论；推理只在内部进行，不写入回答。";
+}
+
+// —— 提示词逻辑联网更新：借鉴 Langfuse 的客户端缓存 + 内置回退与 promptfoo 的远程引用，
+// 把「推理顺序 / 高效输出要求 / 示例隔离说明」放到仓库根目录 prompt-logic.json，点「联网更新」才拉取，失败继续用旧逻辑。
+const LOGIC_KEY = "prompt_workshop_logic_v1";
+const LOGIC_URLS = [
+  "https://raw.githubusercontent.com/limithue/prompt-workshop/main/prompt-logic.json",
+  "https://cdn.jsdelivr.net/gh/limithue/prompt-workshop@main/prompt-logic.json",
+  "https://github.com/limithue/prompt-workshop/raw/main/prompt-logic.json"
+];
+let logicPack = null;
+let logicBusy = false;
+
+function builtinLogic(){
+  return {version:"1", updatedAt:"", note:"", source:"builtin", fetchedAt:0, compactEff:COMPACT_EFF, fullEff:EFFICIENCY_RULE, exampleNote:EXAMPLE_NOTE, cot:COT_BY_SCENE};
+}
+function activeLogic(){ return logicPack || builtinLogic(); }
+function activeEff(){ return activeLogic().fullEff; }
+function activeCompactEff(){ return activeLogic().compactEff; }
+function activeExampleNote(){ return activeLogic().exampleNote; }
+// 远程文本统一压成单行并限长：换行会破坏「标签：内容」的精简版格式，超长内容也不该灌进提示词
+function cleanLogic(raw){
+  if(!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const one = s => String(s).replace(/\s+/g, " ").trim();
+  const txt = (s, min, max)=>{ const t = typeof s === "string" ? one(s) : ""; return t.length >= min ? t.slice(0, max) : ""; };
+  const pack = {};
+  if(typeof raw.version === "number" || typeof raw.version === "string") pack.version = String(raw.version).trim().slice(0, 20);
+  if(raw.updatedAt) pack.updatedAt = String(raw.updatedAt).trim().slice(0, 20);
+  if(raw.note) pack.note = String(raw.note).trim().slice(0, 160);
+  [["compactEff", 8, 400], ["exampleNote", 4, 120], ["fullEff", 16, 800]].forEach(([k, min, max])=>{
+    const t = txt(raw[k], min, max);
+    // 完整版高效输出要求必须带【高效输出要求】块头，否则拼进约束与回填时会错位
+    if(t && (k !== "fullEff" || t.startsWith("【高效输出要求】"))) pack[k] = k === "fullEff" ? "\n\n" + t : t;
+  });
+  if(raw.cot && typeof raw.cot === "object" && !Array.isArray(raw.cot)){
+    const cot = {};
+    Object.keys(raw.cot).forEach(k=>{ const t = SCENES[k] ? txt(raw.cot[k], 8, 300) : ""; if(t) cot[k] = t; });
+    if(Object.keys(cot).length) pack.cot = cot;
+  }
+  return (pack.cot || pack.compactEff || pack.fullEff || pack.exampleNote) ? pack : null;
+}
+function dropAll(text, list){ return list.reduce((t, s)=> s ? t.split(s).join("") : t, String(text || "")); }
+function stripEff(text){ return dropAll(text, [EFFICIENCY_RULE, activeEff()]); }
+function stripCompactEff(text){ return dropAll(text, [COMPACT_EFF, activeCompactEff()]); }
+function useLogic(pack, source, fetchedAt){
+  const prevEff = activeEff();
+  logicPack = pack ? Object.assign(builtinLogic(), pack, {
+    cot:Object.assign({}, COT_BY_SCENE, pack.cot || {}), source:source, fetchedAt:fetchedAt || 0
+  }) : null;
+  if(built && els.constraints){
+    // 换逻辑后约束里残留的旧版高效输出要求要先剥掉，再按新逻辑重排，避免新旧两段叠加
+    els.constraints.value = els.constraints.value.split(prevEff).join("").trim();
+    updateAssembled();
+  }
+  syncLogicUi();
+}
+function syncLogicUi(){
+  const stat = $("logicStat"), reset = $("btnLogicReset");
+  if(!stat) return;
+  const d = activeLogic();
+  const src = d.source === "builtin" ? "内置" : d.source === "remote" ? "在线" : "本机缓存";
+  stat.textContent = src + " v" + d.version + (d.updatedAt ? " · " + d.updatedAt : "");
+  stat.title = d.note || "";
+  if(reset) reset.hidden = d.source === "builtin";
+}
+function loadLogic(){
+  try{
+    const d = JSON.parse(localStorage.getItem(LOGIC_KEY) || "null");
+    const pack = cleanLogic(d);
+    if(pack){ useLogic(pack, "cache", Number(d.fetchedAt) || 0); return; }
+  }catch(e){ /* 缓存损坏回退内置 */ }
+  logicPack = null;
+  syncLogicUi();
+}
+async function updateLogic(){
+  if(logicBusy) return;
+  logicBusy = true;
+  const btn = $("btnLogicUpd");
+  if(btn){ btn.disabled = true; btn.textContent = "更新中…"; }
+  try{
+    let pack = null, err = "";
+    for(const url of LOGIC_URLS){
+      try{
+        const res = await fetch(url + "?t=" + Date.now(), {cache:"no-store"});
+        if(!res.ok){ err = "HTTP " + res.status; continue; }
+        const text = await res.text();
+        if(text.length > 30000){ err = "内容过大"; continue; }
+        try{ pack = cleanLogic(JSON.parse(text)); }catch(e){ pack = null; }
+        if(pack) break;
+        err = "格式不合法";
+      }catch(e){ err = "网络不可达"; }
+    }
+    if(!pack){ toast("联网更新失败，继续使用当前逻辑（" + (err || "无法连接") + "）"); return; }
+    useLogic(pack, "remote", Date.now());
+    try{
+      localStorage.setItem(LOGIC_KEY, JSON.stringify(Object.assign({}, pack, {source:"remote", fetchedAt:logicPack.fetchedAt})));
+    }catch(e){ /* 本机存储满时本次仍生效 */ }
+    toast("提示词逻辑已更新到在线 v" + logicPack.version);
+  }finally{
+    logicBusy = false;
+    if(btn){ btn.disabled = false; btn.textContent = "联网更新"; }
+  }
+}
+function resetLogic(){
+  try{ localStorage.removeItem(LOGIC_KEY); }catch(e){ /* 忽略 */ }
+  useLogic(null, "builtin", 0);
+  toast("已恢复内置提示词逻辑");
 }
 
 // 粗略估算 token 数：中文约 1.5 字符/token，英文与数字约 4 字符/token。
@@ -480,7 +587,7 @@ function buildPrompt(){
   exampleItems = parseExampleString(sceneField(s.example, need));
   presetExampleCount = exampleItems.length;
   renderExampleList();
-  els.constraints.value = sceneField(s.constraints, need) + EFFICIENCY_RULE;
+  els.constraints.value = sceneField(s.constraints, need) + activeEff();
   built = true;
   updateAssembled();
   toast("已按「" + s.label + "」场景生成结构化提示词");
@@ -494,12 +601,12 @@ function assembleText(){
     if(f.key === "example"){
       const pairs = assembleExamples();
       val = pairs.length
-        ? EXAMPLE_NOTE + "\n\n" + pairs.map(p=>"示例 " + p.n + "\n输入：" + (p.input || "（略）") + "\n输出：" + (p.output || "（略）")).join("\n\n")
+        ? activeExampleNote() + "\n\n" + pairs.map(p=>"示例 " + p.n + "\n输入：" + (p.input || "（略）") + "\n输出：" + (p.output || "（略）")).join("\n\n")
         : "";
     }else{
       val = els[f.key] ? els[f.key].value.trim() : "";
       // 从精简 / Markdown 版编辑回填时约束里不含高效输出说明，完整版补回
-      if(f.key === "constraints" && val && !val.includes("【高效输出要求】")) val += EFFICIENCY_RULE;
+      if(f.key === "constraints" && val && !val.includes("【高效输出要求】")) val += activeEff();
     }
     return "【" + name + "】\n" + val;
   });
@@ -513,8 +620,8 @@ function assembleText(){
 // 角色/任务/背景/输出格式/约束这些硬信息，示例只带用户自己新增的。
 function compactBlocks(){
   const get = k => els[k] ? els[k].value.trim() : "";
-  const compactEff = COMPACT_EFF;
-  const c = get("constraints").replace(EFFICIENCY_RULE, "").split(compactEff).join("").trim();
+  const compactEff = activeCompactEff();
+  const c = stripCompactEff(stripEff(get("constraints"))).trim();
   const blocks = [];
   if(get("role")) blocks.push({label:"角色", text:get("role")});
   blocks.push({label:"任务", text:get("task").replace(/^请完成以下任务[：:]\s*/, "")});
@@ -523,7 +630,7 @@ function compactBlocks(){
   blocks.push({label:"约束", text:[c, compactEff].filter(Boolean).join("\n")});
   const custom = assembleExamples().slice(presetExampleCount);
   if(custom.length){
-    blocks.push({label:"示例", text:EXAMPLE_NOTE + "\n\n" + custom.map((p, i)=>
+    blocks.push({label:"示例", text:activeExampleNote() + "\n\n" + custom.map((p, i)=>
       (custom.length > 1 ? "示例 " + (i + 1) + "\n" : "") +
       "输入：" + (p.input || "（略）") + "\n输出：" + (p.output || "（略）")).join("\n\n")});
   }
@@ -661,8 +768,8 @@ function parseAssembled(text){
       let body = c.lines.join("\n").trim();
       // 精简版任务不带「请完成以下任务：」前缀，回填时补回，切完整版口径一致
       if(c.key === "task" && body && !/^请完成以下任务/.test(body)) body = "请完成以下任务：" + body;
-      // 精简/Markdown 版约束末尾带 COMPACT_EFF：回填时剥掉，生成时按当前形态再加，避免重复
-      if(c.key === "constraints") body = body.split(COMPACT_EFF).join("").trim();
+      // 精简/Markdown 版约束末尾带高效输出尾句：回填时剥掉，生成时按当前形态与逻辑再加，避免重复
+      if(c.key === "constraints") body = stripCompactEff(body).trim();
       fields[c.key] = body;
     }else if(c.kind === "example"){
       parseExampleBlock(c.lines.join("\n")).forEach(p=>examples.push(p));
@@ -744,7 +851,7 @@ function renderChecks(){
   const checks = SEC_CHECKS.map(c=>({name:c.name, tip:c.tip, patch:c.patch, ok:c.re.test(all)}));
   // 冲突检查不看自动追加的高效输出要求，只看用户/场景写的约束，避免误报
   const parts = {role:els.role.value, task:els.task.value, context:els.context.value,
-    format:els.format.value, constraints:els.constraints.value.replace(EFFICIENCY_RULE, "").split(COMPACT_EFF).join(""), examples:exampleText()};
+    format:els.format.value, constraints:stripCompactEff(stripEff(els.constraints.value)), examples:exampleText()};
   const conflicts = CONFLICT_CHECKS.filter(c=>{
     try{ return c.test(parts); }catch(e){ return false; }
   });
@@ -1846,6 +1953,7 @@ async function copyText(){
 function init(){
   initTheme();
   loadApiCfg();
+  loadLogic();
   loadLib();
   loadHistory();
   renderHistory();
@@ -1895,6 +2003,8 @@ function init(){
     recordSnapshot($("assembled").value);
   };
   $("btnHistClear").onclick = clearHistory;
+  $("btnLogicUpd").onclick = updateLogic;
+  $("btnLogicReset").onclick = resetLogic;
 
   // 提示词库侧栏
   $("btnLibSave").onclick = openLibForm;
