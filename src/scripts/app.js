@@ -1969,7 +1969,7 @@ const API_PRESETS = {
   openai:   {base:"https://api.openai.com/v1",    model:"gpt-4o-mini",   needKey:true},
   custom:   {base:"",                             model:"",              needKey:false}
 };
-let apiCfg = {preset:"local", base:"", model:"", key:"", proxyToken:"", temperature:0.7, maxTokens:1024};
+let apiCfg = {preset:"local", base:"", model:"", key:"", proxyToken:"", temperature:0.7, maxTokens:1024, picked:false};
 let runAbort = null;
 let runTimedOut = false;
 let runAnswer = "";
@@ -1977,21 +1977,25 @@ let runAnswer = "";
 function pageToken(){
   try{
     const m = document.querySelector && document.querySelector('meta[name="pw-token"]');
-    return m ? String(m.getAttribute("content") || "").trim() : "";
+    const t = m ? String(m.getAttribute("content") || "").trim() : "";
+    if(t) return t;
+    // 双击 index.html（file://）时，server.py 会把令牌写到同目录 .pw_local.js，免手填
+    return (window.PW_LOCAL && typeof window.PW_LOCAL.token === "string") ? window.PW_LOCAL.token.trim() : "";
   }catch(e){ return ""; }
 }
-// server.py 托管页面时优先同源 /v1；file:// 打开时默认连本机 8000 端口
+// server.py 托管页面时优先同源 /v1；双击 index.html 用 .pw_local.js 里的地址；都没有则默认本机 8000
 function localProxyAddr(){
   try{
     if(pageToken() && /^https?:$/.test(location.protocol)) return location.origin + "/v1";
+    if(window.PW_LOCAL && typeof window.PW_LOCAL.base === "string" && window.PW_LOCAL.base) return window.PW_LOCAL.base;
   }catch(e){ /* 忽略 */ }
   return "http://127.0.0.1:8000/v1";
 }
 function isLocalProxyBase(base){
   if(!pageToken()) return false;
   try{
-    const u = new URL(base), loc = new URL(location.href);
-    return u.protocol === loc.protocol && u.port === loc.port &&
+    const u = new URL(base), p = new URL(localProxyAddr());
+    return u.protocol === p.protocol && u.host === p.host &&
       ["127.0.0.1", "localhost", "::1", "[::1]"].includes(u.hostname);
   }catch(e){ return false; }
 }
@@ -2039,15 +2043,30 @@ function loadApiCfg(){
       apiCfg.proxyToken = typeof d.proxyToken === "string" ? d.proxyToken : "";
       apiCfg.temperature = clampNum(d.temperature, 0, 2, 0.7);
       apiCfg.maxTokens = Math.round(clampNum(d.maxTokens, 1, 4096, 1024));
+      apiCfg.picked = d.picked === true;
     }
   }catch(e){ /* 配置损坏时用默认值 */ }
   if(!apiCfg.key && !apiCfg.proxyToken) loadLegacyApiCfg();
+  // 本地代理就绪时（server.py 托管或已生成 .pw_local.js），旧配置里残留的直连预设 / 失效 Key
+  // 自动切回本地代理；只有用户在下拉框里主动选过其他接口（picked）才保留直连配置。
+  let healed = false;
+  if(pageToken() && !apiCfg.picked && apiCfg.preset !== "local"){
+    apiCfg.preset = "local";
+    apiCfg.base = localProxyAddr();
+    apiCfg.model = "";
+    apiCfg.key = "";
+    healed = true;
+  }
   // 由 server.py 托管时优先当前页面的同源 /v1，避免旧配置里别的端口导致令牌对不上
-  if(apiCfg.preset === "local" && (pageToken() || !apiCfg.base)) apiCfg.base = localProxyAddr();
+  if(apiCfg.preset === "local" && (pageToken() || !apiCfg.base)){
+    const addr = localProxyAddr();
+    if(apiCfg.base !== addr){ apiCfg.base = addr; healed = true; }
+  }
   if(apiCfg.preset !== "local" && !apiCfg.base){
     apiCfg.base = API_PRESETS[apiCfg.preset].base || "";
     apiCfg.model = apiCfg.model || API_PRESETS[apiCfg.preset].model || "";
   }
+  if(healed) persistApiCfg();
 }
 function readApiUi(){
   if(!$("apiPreset")) return;
@@ -2092,6 +2111,7 @@ function applyApiPreset(name){
   const next = API_PRESETS[name] ? name : "local";
   const prev = apiCfg.preset;
   apiCfg.preset = next;
+  apiCfg.picked = true; // 用户主动选择，之后不再被本地代理自动接管
   if(next === "local"){
     apiCfg.base = localProxyAddr();
     apiCfg.model = "";

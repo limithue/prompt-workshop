@@ -106,6 +106,21 @@ def _load_token() -> str:
 
 TOKEN = _load_token()
 
+# 双击 index.html（file://）时无法注入 meta 令牌：把令牌写到同目录 .pw_local.js（已 gitignore），
+# 页面读取后即可直接用本地代理。以点开头的文件不在 HTTP 静态托管范围，不会被网页读走。
+LOCAL_JS = ROOT / ".pw_local.js"
+
+
+def write_local_js() -> None:
+    try:
+        data = "window.PW_LOCAL = " + json.dumps({
+            "token": TOKEN,
+            "base": "http://127.0.0.1:%d/v1" % PORT,
+        }, ensure_ascii=False) + ";\n"
+        LOCAL_JS.write_text(data, encoding="utf-8")
+    except OSError as e:
+        sys.stderr.write("[local] 无法写入 %s：%s\n" % (LOCAL_JS, e))
+
 # 浏览器来源白名单：只认本机页面。不在名单里的 Origin 直接 403，
 # 挡掉「用户访问道恶意站点时，站点偷偷打本机代理」这条链。
 ALLOWED_ORIGINS = {
@@ -328,6 +343,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         # 其他静态资源（当前项目只有 index.html，保留扩展能力）
+        # 以 . 开头的路径（.env / .pw_token / .pw_local.js 等）一律不托管，避免泄露密钥与令牌
+        if any(part.startswith(".") for part in Path(path).parts):
+            self._send_json(404, {"error": {"message": "not found"}})
+            return
         target = (ROOT / path.lstrip("/")).resolve()
         if ROOT in target.parents and target.suffix.lower() in ALLOWED_STATIC and target.is_file():
             self._serve_file(target)
@@ -352,6 +371,8 @@ class Handler(BaseHTTPRequestHandler):
         # 托管页面时注入代理令牌：页面同源读取，跨站页面读不到（没有 CORS 放行），
         # 用户因此不用手工把令牌粘进设置里。
         if f.name == "index.html":
+            # 本服务已用 meta 注入令牌，去掉只给 file:// 双击用的本地脚本引用，避免一次无谓的 404
+            data = data.replace(b'  <script src=".pw_local.js"></script>\n', b"", 1)
             token_attr = html.escape(TOKEN, quote=True).encode("utf-8")
             data = data.replace(
                 b"</head>",
@@ -596,6 +617,7 @@ def main() -> None:
     if HOST not in ("127.0.0.1", "localhost"):
         print("  注意：当前监听 %s，局域网内其他设备可访问本服务（仍需令牌）" % HOST)
 
+    write_local_js()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     try:
         srv.serve_forever()
