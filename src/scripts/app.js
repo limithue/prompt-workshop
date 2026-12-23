@@ -1639,8 +1639,13 @@ function extractApiError(data, rawText, status, local){
   if(apiCfg.key) detail = detail.split(apiCfg.key).join("sk-***");
   if(status === 401 && data && data.error && data.error.code === "LOCAL_TOKEN")
     return "代理令牌无效（401）：请核对 server.py 启动日志里的代理令牌，或直接用 http://127.0.0.1:8000 打开页面。";
-  if(status === 401) return "鉴权失败（401）：API Key" + (local ? " / 代理令牌" : "") + "无效。";
-  if(status === 402) return "账户余额不足（402）。";
+  if(status === 401){
+    // 401 最常见的是 Key 过期、填错服务商或 Key 与 Base URL 不匹配：把上游原话（已抹 Key）带出来便于定位
+    const why = detail ? "（上游：" + detail + "）" : "";
+    return "鉴权失败（401）：API Key" + (local ? " / 代理令牌" : "") + "无效" + why +
+      "。请核对 Key 与 Base URL 是否属于同一服务商，或到服务商控制台确认 Key 未过期、未被删除，然后点「清除密钥」重新填写。";
+  }
+  if(status === 402) return "账户余额不足（402）" + (detail ? "：" + detail : "") + "。";
   if(status === 404) return "接口地址不存在（404），请检查 Base URL（通常以 /v1 结尾）。";
   if(status === 429) return "请求过于频繁或额度受限（429），请稍后再试。";
   if(status >= 500) return "上游服务暂时不可用（" + status + "）" + (detail ? "：" + detail : "");
