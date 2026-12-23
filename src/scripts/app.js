@@ -1171,9 +1171,11 @@ function renderChecks(){
   if(!box) return;
   if(!built){ box.style.display = "none"; return; }
   box.style.display = "";
+  // 自检只认「约束条件」里写的内容：自动追加的高效输出要求（含「不确定时先写明假设」）不算覆盖，否则事实项会被它自动点亮
+  const baseCons = stripCompactEff(stripEff(els.constraints.value));
   const all = [els.role.value, els.task.value, els.context.value, els.steps ? els.steps.value : "",
-    els.format.value, exampleText(), els.constraints.value].join("\n");
-  // 每项防护是独立开关：patch 在约束里即「已开启」，再点一下移除；检测覆盖时不看其他防护的 patch，避免一项顺手把另一项也标成已覆盖
+    els.format.value, exampleText(), baseCons].join("\n");
+  // 每项防护是独立开关：patch 在约束里即「已开启」，再点一下移除；没开启但文本里已有相关表述只做提示，按钮仍是「开启」，不会出现关不掉的自动开启项
   const checks = SEC_CHECKS.map(c=>{
     const myPatch = c.patch;
     const own = SEC_CHECKS.reduce((t, o)=> o === c ? t : t.split(o.patch).join(""), all);
@@ -1181,7 +1183,7 @@ function renderChecks(){
   });
   // 冲突检查不看自动追加的高效输出要求，只看用户/场景写的约束，避免误报
   const parts = {role:els.role.value, task:els.task.value, context:els.context.value,
-    format:els.format.value, constraints:stripCompactEff(stripEff(els.constraints.value)), examples:exampleText()};
+    format:els.format.value, constraints:baseCons, examples:exampleText()};
   const conflicts = CONFLICT_CHECKS.filter(c=>{
     try{ return c.test(parts); }catch(e){ return false; }
   });
@@ -1199,30 +1201,28 @@ function renderChecks(){
     const txt = document.createElement("span");
     txt.textContent = c.applied
       ? c.name + "：已开启"
-      : c.ok ? c.name + "：已覆盖" : c.name + "：" + c.tip;
+      : c.ok ? c.name + "：未开启（约束里已有相关表述）" : c.name + "：" + c.tip;
     row.appendChild(st);
     row.appendChild(txt);
-    if(c.applied || !c.ok){
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "a-fix";
-      btn.textContent = c.applied ? "关闭" : "开启";
-      btn.title = c.applied ? "从「约束条件」移除这条防护" : "把这条安全防护追加到「约束条件」";
-      btn.onclick = ()=>{
-        if(!els.constraints) return;
-        if(c.applied){
-          els.constraints.value = els.constraints.value.split(c.patch).join("").replace(/\n{3,}/g, "\n\n").trim();
-          updateAssembled();
-          toast("已关闭「" + c.name + "」防护");
-        }else{
-          const cur = els.constraints.value.trim();
-          els.constraints.value = (cur ? cur + "\n" : "") + c.patch;
-          updateAssembled();
-          toast("已开启「" + c.name + "」防护");
-        }
-      };
-      row.appendChild(btn);
-    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "a-fix";
+    btn.textContent = c.applied ? "关闭" : "开启";
+    btn.title = c.applied ? "从「约束条件」移除这条防护" : "把这条安全防护追加到「约束条件」";
+    btn.onclick = ()=>{
+      if(!els.constraints) return;
+      if(c.applied){
+        els.constraints.value = els.constraints.value.split(c.patch).join("").replace(/\n{3,}/g, "\n\n").trim();
+        updateAssembled();
+        toast("已关闭「" + c.name + "」防护");
+      }else{
+        const cur = els.constraints.value.trim();
+        els.constraints.value = (cur ? cur + "\n" : "") + c.patch;
+        updateAssembled();
+        toast("已开启「" + c.name + "」防护");
+      }
+    };
+    row.appendChild(btn);
     list.appendChild(row);
   });
   conflicts.forEach(c=>{
