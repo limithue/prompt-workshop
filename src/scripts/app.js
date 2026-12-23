@@ -1194,10 +1194,12 @@ function renderChecks(){
   list.innerHTML = "";
   checks.forEach(c=>{
     const row = document.createElement("div");
-    row.className = "advice-item" + (c.ok ? " ok" : "");
+    // 图标只按「是否真的开启」区分：开启 ✓（绿）；未开启但约束里本来就有相关表述 –（品牌色，不算开启）；
+    // 未开启且未覆盖 !（提醒）。避免「约束自带不编造事实」时第三项关闭后图标仍是绿勾、看起来像没关掉。
+    row.className = "advice-item" + (c.applied ? " ok" : (c.ok ? " covered" : ""));
     const st = document.createElement("span");
     st.className = "a-status";
-    st.textContent = c.ok ? "✓" : "!";
+    st.textContent = c.applied ? "✓" : (c.ok ? "–" : "!");
     const txt = document.createElement("span");
     txt.textContent = c.applied
       ? c.name + "：已开启"
@@ -1216,8 +1218,13 @@ function renderChecks(){
         updateAssembled();
         toast("已关闭「" + c.name + "」防护");
       }else{
-        const cur = els.constraints.value.trim();
-        els.constraints.value = (cur ? cur + "\n" : "") + c.patch;
+        const rawV = els.constraints.value;
+        // 完整版约束里自带【高效输出要求】尾块：新防护要插在它前面，别续在高效输出要求后面
+        const idx = rawV.indexOf("【高效输出要求】");
+        const head = (idx >= 0 ? rawV.slice(0, idx) : rawV).trim();
+        const tail = idx >= 0 ? rawV.slice(idx) : "";
+        const next = (head ? head + "\n" : "") + c.patch;
+        els.constraints.value = tail ? next + "\n\n" + tail : next;
         updateAssembled();
         toast("已开启「" + c.name + "」防护");
       }

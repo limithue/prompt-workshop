@@ -232,6 +232,7 @@
   .advice-item:first-child{border-top:0}
   .a-status{flex-shrink:0;width:16px;height:16px;border-radius:50%;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;background:var(--raw-soft);color:var(--raw);margin-top:2px}
   .advice-item.ok .a-status{background:var(--good-soft);color:var(--good)}
+  .advice-item.covered .a-status{background:var(--brand-soft);color:var(--brand)}
   .advice-item.ok{color:var(--muted)}
   .a-fix{flex-shrink:0;margin-left:auto;border:1px solid var(--brand-line);background:var(--brand-soft);color:var(--brand);border-radius:7px;padding:2px 9px;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit}
   .a-fix:hover{background:var(--brand);color:#fff;border-color:var(--brand)}
