@@ -1451,6 +1451,7 @@ function initTheme(){
 // 直接对接接口时 Key 只存本机 localStorage，不写入草稿、导出与备份；
 // 由 server.py 托管时令牌由服务端注入页面，上游密钥只留在服务端环境变量。
 const API_CFG_KEY = "prompt_workshop_api_v1";
+const LEGACY_API_CFG_KEY = "prompt_workshop_cfg_v1"; // 旧版「设置」弹窗保存接口配置的位置
 const API_PRESETS = {
   local:    {base:"",                             model:"",              needKey:false},
   deepseek: {base:"https://api.deepseek.com/v1",  model:"deepseek-chat", needKey:true},
@@ -1491,6 +1492,31 @@ function clampNum(v, min, max, fallback){
 function persistApiCfg(){
   try{ localStorage.setItem(API_CFG_KEY, JSON.stringify(apiCfg)); }catch(e){ /* 隐私模式等写入失败时静默降级 */ }
 }
+// 旧版设置弹窗存过 {provider, base, model, key, temperature}：新版还没填过密钥时直接继承，
+// 打开页面就能用之前那套接口试跑，不用重填 Key；旧记录迁完即删，避免密钥在浏览器里留两份。
+function loadLegacyApiCfg(){
+  try{
+    const d = JSON.parse(localStorage.getItem(LEGACY_API_CFG_KEY) || "null");
+    if(!d || typeof d !== "object" || Array.isArray(d)) return false;
+    const base = typeof d.base === "string" ? d.base.trim() : "";
+    const model = typeof d.model === "string" ? d.model.trim() : "";
+    const key = typeof d.key === "string" ? d.key.trim() : "";
+    if(!base && !model && !key) return false;
+    const trimmed = base.replace(/\/+$/, "");
+    let preset = "custom";
+    ["deepseek", "openai"].forEach(n=>{ if(trimmed === API_PRESETS[n].base) preset = n; });
+    if(isLocalProxyBase(base)) preset = "local";
+    apiCfg.preset = preset;
+    apiCfg.base = base || API_PRESETS[preset].base || "";
+    apiCfg.model = model || API_PRESETS[preset].model || "";
+    apiCfg.key = key;
+    apiCfg.proxyToken = "";
+    apiCfg.temperature = clampNum(d.temperature, 0, 2, 0.7);
+    persistApiCfg();
+    try{ localStorage.removeItem(LEGACY_API_CFG_KEY); }catch(e){ /* 忽略 */ }
+    return true;
+  }catch(e){ return false; }
+}
 function loadApiCfg(){
   try{
     const d = JSON.parse(localStorage.getItem(API_CFG_KEY) || "null");
@@ -1504,6 +1530,7 @@ function loadApiCfg(){
       apiCfg.maxTokens = Math.round(clampNum(d.maxTokens, 1, 4096, 1024));
     }
   }catch(e){ /* 配置损坏时用默认值 */ }
+  if(!apiCfg.key && !apiCfg.proxyToken) loadLegacyApiCfg();
   // 由 server.py 托管时优先当前页面的同源 /v1，避免旧配置里别的端口导致令牌对不上
   if(apiCfg.preset === "local" && (pageToken() || !apiCfg.base)) apiCfg.base = localProxyAddr();
   if(apiCfg.preset !== "local" && !apiCfg.base){
