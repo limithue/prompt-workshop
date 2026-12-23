@@ -239,6 +239,10 @@ const PROVIDERS = {
   custom:{base:"", model:""}
 };
 const CFG_KEY = "prompt_workshop_cfg_v1";
+const HIST_KEY = "prompt_workshop_hist_v1"; // 提示词版本历史（localStorage，离线可用）
+const HIST_MAX = 12;
+let histItems = [];      // [{t:时间戳, text:提示词}]
+let histDiffKey = null;  // 当前展开差异的历史下标，null 为未展开
 
 // 由 server.py 托管页面时注入的代理令牌（<meta name="pw-token">）。代理要求带令牌，
 // 页面同源读取即可自动带上，用户不用手抄；file:// 直接打开时为空，仍走用户填的 key。
@@ -1339,6 +1343,141 @@ async function runCompare(){
   }
 }
 
+// ---------- 提示词版本历史 ----------
+// 借鉴 Prompt Optimizer / PromptVer 的「可回退版本 + 差异对比」：每次复制或手动存版本
+// 时记一版到 localStorage，能看历史版与当前提示词的行级差异，也能一键恢复（回填六要素）。
+function loadHistory(){
+  try{
+    const raw = JSON.parse(localStorage.getItem(HIST_KEY) || "[]");
+    histItems = Array.isArray(raw)
+      ? raw.filter(x=>x && typeof x.text === "string" && x.text).slice(0, HIST_MAX)
+      : [];
+  }catch(e){ histItems = []; }
+}
+function persistHistory(){
+  try{ localStorage.setItem(HIST_KEY, JSON.stringify(histItems)); }catch(e){ /* 隐私模式等写入失败时静默降级 */ }
+}
+function fmtHistTime(t){
+  const d = new Date(t), p = n=>String(n).padStart(2, "0");
+  return p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+// 保存当前提示词为一版；与最新一版完全相同则不重复记录
+function recordSnapshot(text, silent){
+  const t = String(text || "").trim();
+  if(!t) return false;
+  if(histItems[0] && histItems[0].text === t){
+    if(!silent) toast("当前提示词与最新一版相同");
+    return false;
+  }
+  histItems.unshift({t: Date.now(), text: t});
+  if(histItems.length > HIST_MAX) histItems.length = HIST_MAX;
+  persistHistory();
+  renderHistory();
+  if(!silent) toast("已存为版本，共 " + histItems.length + " 版");
+  return true;
+}
+// 行级 LCS 差异：返回 [{op:" "|"-"|"+", line}]
+function lineDiff(a, b){
+  const x = a.split("\n"), y = b.split("\n");
+  const dp = Array.from({length: x.length + 1}, ()=>new Array(y.length + 1).fill(0));
+  for(let i = x.length - 1; i >= 0; i--){
+    for(let j = y.length - 1; j >= 0; j--){
+      dp[i][j] = x[i] === y[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while(i < x.length && j < y.length){
+    if(x[i] === y[j]){ out.push({op:" ", line:x[i]}); i++; j++; }
+    else if(dp[i + 1][j] >= dp[i][j + 1]){ out.push({op:"-", line:x[i]}); i++; }
+    else { out.push({op:"+", line:y[j]}); j++; }
+  }
+  while(i < x.length) out.push({op:"-", line:x[i++]});
+  while(j < y.length) out.push({op:"+", line:y[j++]});
+  return out;
+}
+function renderHistory(){
+  const list = $("histList");
+  if(!list) return;
+  if($("histCount")) $("histCount").textContent = histItems.length;
+  list.innerHTML = "";
+  if(!histItems.length){
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.style.margin = "8px 0";
+    empty.textContent = "暂无历史版本。点击「复制提示词」或「存版本」会记下当前提示词。";
+    list.appendChild(empty);
+    return;
+  }
+  histItems.forEach((it, idx)=>{
+    const row = document.createElement("div");
+    row.className = "hist-item";
+    const meta = document.createElement("div");
+    meta.className = "hist-meta";
+    const time = document.createElement("span");
+    time.className = "hist-time";
+    time.textContent = "#" + (histItems.length - idx) + " · " + fmtHistTime(it.t) + " · 约 " + estimateTokens(it.text) + " tokens";
+    const brief = document.createElement("span");
+    brief.className = "hist-info";
+    brief.textContent = it.text.replace(/\s+/g, " ").slice(0, 60);
+    meta.appendChild(time);
+    meta.appendChild(brief);
+    const acts = document.createElement("div");
+    acts.className = "hist-acts";
+    const bDiff = document.createElement("button");
+    bDiff.type = "button";
+    bDiff.className = "btn hist-btn";
+    bDiff.textContent = histDiffKey === idx ? "收起差异" : "看差异";
+    bDiff.onclick = ()=>{ histDiffKey = histDiffKey === idx ? null : idx; renderHistory(); renderHistDiff(); };
+    const bRestore = document.createElement("button");
+    bRestore.type = "button";
+    bRestore.className = "btn hist-btn";
+    bRestore.textContent = "恢复";
+    bRestore.onclick = ()=>{
+      const target = histItems[idx].text;
+      recordSnapshot($("assembled").value, true); // 先把当前版本也记下，恢复不会丢手上的改动
+      $("assembled").value = target;
+      syncFromAssembled();                        // 回填六要素，连带刷新 token、评分与诊断
+      histDiffKey = null;
+      renderHistory();
+      renderHistDiff();
+      toast("已恢复该版本，恢复前的提示词也已存入历史");
+    };
+    acts.appendChild(bDiff);
+    acts.appendChild(bRestore);
+    row.appendChild(meta);
+    row.appendChild(acts);
+    list.appendChild(row);
+  });
+}
+function renderHistDiff(){
+  const box = $("histDiff");
+  if(!box) return;
+  const it = histDiffKey === null ? null : histItems[histDiffKey];
+  if(!it){ box.style.display = "none"; box.innerHTML = ""; return; }
+  box.style.display = "";
+  box.innerHTML = "";
+  const cap = document.createElement("div");
+  cap.className = "hist-diff-cap";
+  cap.textContent = "与当前提示词的差异：− 历史版本有 · + 当前提示词有";
+  box.appendChild(cap);
+  lineDiff(it.text, $("assembled").value).forEach(d=>{
+    const line = document.createElement("div");
+    line.className = "hist-line " + (d.op === "+" ? "add" : d.op === "-" ? "del" : "same");
+    line.textContent = (d.op === " " ? "  " : d.op + " ") + d.line;
+    box.appendChild(line);
+  });
+}
+function clearHistory(){
+  if(!histItems.length){ toast("历史版本已是空的"); return; }
+  histItems = [];
+  histDiffKey = null;
+  persistHistory();
+  renderHistory();
+  renderHistDiff();
+  toast("已清空版本历史");
+}
+
 async function copyText(){
   const text = $("assembled").value;
   if(!text){ toast("还没有可复制的提示词"); return; }
@@ -1349,6 +1488,7 @@ async function copyText(){
     ta.select();
     document.execCommand("copy");
   }
+  recordSnapshot(text, true); // 复制过 = 准备拿去用的一版，自动留档
   toast("提示词已复制到剪贴板");
 }
 
@@ -1379,6 +1519,13 @@ function init(){
   $("btnFmtFull").onclick = ()=>setCompact(false);
   $("btnFmtCompact").onclick = ()=>setCompact(true);
   $("btnCopy").onclick = copyText;
+  $("btnSaveVer").onclick = ()=>{
+    if(!built){ toast("请先生成提示词"); return; }
+    recordSnapshot($("assembled").value);
+  };
+  $("btnHistClear").onclick = clearHistory;
+  loadHistory();
+  renderHistory();
   $("btnCompare").onclick = runCompare;
   $("btnExample").onclick = ()=>{
     const ex = EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)];

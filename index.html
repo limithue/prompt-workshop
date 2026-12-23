@@ -70,9 +70,16 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             复制提示词
           </button>
+          <button type="button" class="btn" id="btnSaveVer" title="把当前提示词存入版本历史，便于回退与对比">存版本</button>
           <span class="hint" id="tokenStat" style="margin-left:auto">约 0 tokens</span>
         </div>
         <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回六要素；「精简实用版」去掉模板标签、预置示例与长段客套要求，只留任务、格式、约束等硬信息。</p>
+        <details class="history" id="histBox">
+          <summary>版本历史<span class="hist-count" id="histCount">0</span><span class="hist-tip">复制或点「存版本」时自动记一版，可看差异、可恢复</span></summary>
+          <div class="hist-list" id="histList"></div>
+          <button type="button" class="btn hist-btn" id="btnHistClear" style="margin:2px 13px 10px">清空历史</button>
+          <div class="hist-diff" id="histDiff" style="display:none"></div>
+        </details>
       </div>
       <details class="adv-fields" id="advFields">
         <summary>调整六要素（可选）：角色 / 任务 / 背景 / 输出格式 / 参考示例 / 约束条件</summary>
