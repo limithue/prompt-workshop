@@ -210,6 +210,9 @@ const HIST_MAX = 12;
 let histItems = [];      // [{t:时间戳, text:提示词}]
 let histDiffKey = null;  // 当前展开差异的历史下标，null 为未展开
 const DRAFT_KEY = "prompt_workshop_draft_v1"; // 最近一次编辑的草稿，刷新/重开自动恢复
+const LIB_KEY = "prompt_workshop_lib_v1";     // 命名提示词库（localStorage，离线可用）
+const LIB_MAX_VERSIONS = 10;                  // 同名提示词最多保留的版本数
+const THEME_KEY = "prompt_workshop_theme";    // 浅色 / 深色主题偏好
 
 // 需求输入长度上限：超长文本会拖慢编译与评估，也容易超出模型上下文，这里统一截断并提示。
 const MAX_NEED = 600;
@@ -266,10 +269,11 @@ let built = false;
 let cotEnabled = true;
 let exampleItems = []; // [{input, output}]
 let exampleListEl = null;
-// 精简实用版：去掉模板标签、场景预置示例与长段客套约束，只留能直接粘进模型的硬信息。
-// 默认启用——打开页面第一眼看到的就是可直接复制使用的提示词，而不是几屏模板。
-let compactMode = true;
-let presetExampleCount = 0; // 场景预置示例条数，精简版只保留用户自己加的示例
+// 输出形态：compact 精简实用版（默认，最省 token）/ markdown Markdown 结构版 / full 完整六要素。
+// 精简与 Markdown 只留直接喂给模型的硬信息，区别仅在排版：纯文本标签 vs # 标题层级。
+let promptFormat = "compact";
+let presetExampleCount = 0; // 场景预置示例条数，精简/Markdown 版只保留用户自己加的示例
+let currentName = "";        // 当前提示词在提示词库里的名字（用于导出文件名与「存为新版本」）
 // 上一次由程序写进需求框的示例文本。场景 chip 只在「需求框为空」或「内容仍是
 // 上一次自动填入的示例」时才换成新场景的示例；用户自己敲的需求一律保留。
 let autoFilledNeed = "";
@@ -328,7 +332,7 @@ function renderFields(){
     item.className = "elt-item";
     const head = document.createElement("div");
     head.className = "elt-head";
-    head.innerHTML = '<span class="dot"></span><span></span><span style="margin-left:auto;color:#9aa2b1;font-weight:400"></span>';
+    head.innerHTML = '<span class="dot"></span><span></span><span class="elt-tip"></span>';
     head.children[1].textContent = f.label;
     head.children[2].textContent = f.tip;
     item.appendChild(head);
@@ -420,12 +424,13 @@ function buildPrompt(){
     $("need").focus();
     return false;
   }
-  // 超长需求截断保护：避免撑爆上下文与评估片段
+  // 超长需求截断保护：避免撑爆上下文
   if(need.length > MAX_NEED){
     need = need.slice(0, MAX_NEED);
     $("need").value = need;
     toast("需求过长，已自动截断为前 " + MAX_NEED + " 字");
   }
+  currentName = ""; // 重新生成视为一条新提示词，不再关联提示词库里的旧条目
   if(sceneAuto){
     const detected = autoDetectScene(need);
     if(detected !== currentScene){ currentScene = detected; renderScenes(); }
@@ -456,6 +461,8 @@ function assembleText(){
         : "";
     }else{
       val = els[f.key] ? els[f.key].value.trim() : "";
+      // 从精简 / Markdown 版编辑回填时约束里不含高效输出说明，完整版补回
+      if(f.key === "constraints" && val && !val.includes("【高效输出要求】")) val += EFFICIENCY_RULE;
     }
     return "【" + name + "】\n" + val;
   });
@@ -464,31 +471,61 @@ function assembleText(){
   return parts.join("\n\n");
 }
 
-// 精简实用版：实际把提示词粘进模型时，六要素的模板标签、场景预置示例和长段
-// 高效输出说明往往比任务本身还长，反而稀释指令、拉低遵循度。这里只保留
+// 实际把提示词粘进模型时，六要素的模板标签、场景预置示例和长段高效输出说明
+// 往往比任务本身还长，反而稀释指令、拉低遵循度。精简与 Markdown 版只保留
 // 角色/任务/背景/输出格式/约束这些硬信息，示例只带用户自己新增的。
-function assembleCompactText(){
+function compactBlocks(){
   const get = k => els[k] ? els[k].value.trim() : "";
   const compactEff = "直接给结果，不复述、不客套、不反问；信息不足自行合理假设，不省略需要完整产出的内容。";
   const c = get("constraints").replace(EFFICIENCY_RULE, "").trim();
-  const lines = [];
-  const taskText = get("task").replace(/^请完成以下任务[：:]\s*/, "");
-  if(get("role")) lines.push("角色：" + get("role"));
-  lines.push("任务：" + taskText);
-  if(get("context")) lines.push("背景：" + get("context"));
-  if(get("format")) lines.push("输出格式：" + get("format"));
-  lines.push("约束：" + [c, compactEff].filter(Boolean).join("\n"));
+  const blocks = [];
+  if(get("role")) blocks.push({label:"角色", text:get("role")});
+  blocks.push({label:"任务", text:get("task").replace(/^请完成以下任务[：:]\s*/, "")});
+  if(get("context")) blocks.push({label:"背景", text:get("context")});
+  if(get("format")) blocks.push({label:"输出格式", text:get("format")});
+  blocks.push({label:"约束", text:[c, compactEff].filter(Boolean).join("\n")});
   const custom = assembleExamples().slice(presetExampleCount);
   if(custom.length){
-    lines.push("示例：\n" + custom.map(p=>
-      "输入：" + (p.input || "（略）") + "\n输出：" + (p.output || "（略）")).join("\n\n"));
+    blocks.push({label:"示例", text:custom.map((p, i)=>
+      (custom.length > 1 ? "示例 " + (i + 1) + "\n" : "") +
+      "输入：" + (p.input || "（略）") + "\n输出：" + (p.output || "（略）")).join("\n\n")});
   }
-  if(cotInstruction()) lines.push("推理：先列关键步骤与依据，再给结论，推理只保留与结果相关的部分。");
-  return lines.join("\n\n");
+  if(cotInstruction()) blocks.push({label:"推理要求", text:"先列关键步骤与依据，再给结论，推理只保留与结果相关的部分。"});
+  return blocks;
+}
+
+function assembleCompactText(){
+  return compactBlocks().map(b=>b.label + "：" + b.text).join("\n\n");
+}
+
+// Markdown 结构版：借鉴 LangGPT 用 # 标题分区块，长提示词层级更清楚，模型也更易按块遵循
+function assembleMarkdownText(){
+  return compactBlocks().map(b=>"# " + b.label + "\n" + b.text).join("\n\n");
+}
+
+function normalizeFormat(v){
+  if(v === "compact" || v === "markdown" || v === "full") return v;
+  return v === false ? "full" : "compact"; // 兼容旧草稿的 compactMode 布尔值
 }
 
 function composePrompt(){
-  return compactMode ? assembleCompactText() : assembleText();
+  if(promptFormat === "full") return assembleText();
+  if(promptFormat === "markdown") return assembleMarkdownText();
+  return assembleCompactText();
+}
+
+function syncFormatButtons(){
+  const map = {compact:"btnFmtCompact", markdown:"btnFmtMd", full:"btnFmtFull"};
+  Object.keys(map).forEach(k=>{
+    const b = $(map[k]);
+    if(b) b.classList.toggle("on", promptFormat === k);
+  });
+}
+
+function setFormat(mode){
+  promptFormat = normalizeFormat(mode);
+  syncFormatButtons();
+  updateAssembled();
 }
 
 // ---------- 模板变量 ----------
@@ -541,7 +578,7 @@ function fillPromptVars(text){
 function renderTokenStat(text){
   const tok = estimateTokens(text);
   if(!$("tokenStat")) return;
-  if(compactMode){
+  if(promptFormat !== "full"){
     const full = estimateTokens(assembleText());
     const saved = full > 0 ? Math.round((1 - tok / full) * 100) : 0;
     $("tokenStat").textContent = "约 " + tok + " tokens（较完整版省 " + Math.max(0, saved) + "%）";
@@ -550,54 +587,96 @@ function renderTokenStat(text){
   }
 }
 
-// 直接在最终提示词上改字后，把改动回填到六要素，避免两处内容打架。
-// 只认块首的「【标签】」或「标签：」；未识别的尾段并入约束条件，不丢用户补的要求。
-function syncFromAssembled(){
-  const text = $("assembled").value;
-  renderTokenStat(text);
-  renderVarBox();
+// 把参考示例区拆成 [{input, output}]：以空行分条，兼容「示例 1」「输入：/输出：」等写法
+function parseExampleBlock(body){
+  const pairs = [];
+  String(body || "").split(/\n{2,}/).forEach(part=>{
+    const s = part.replace(/^示例\s*\d+\s*\n/, "").trim();
+    if(!s) return;
+    const mIn = s.match(/输入[：:]\s*([\s\S]*?)(?:\n\s*输出[：:]|$)/);
+    const mOut = s.match(/输出[：:]\s*([\s\S]*)$/);
+    if(!mIn && !mOut) return;
+    pairs.push({input: mIn ? mIn[1].trim() : "", output: mOut ? mOut[1].trim() : ""});
+  });
+  return pairs.filter(p=>p.input || p.output);
+}
+
+// 解析最终提示词：按行扫描，支持三种形态的块头——
+// 【角色】 / # 角色 / 角色：，也支持 Markdown 的 ## 示例 1。未识别的段落并入约束。
+function parseAssembled(text){
   const labelMap = {
     "角色":"role", "任务":"task", "背景":"context", "背景上下文":"context",
     "输出格式":"format", "参考示例":"example", "示例":"example",
     "约束":"constraints", "约束条件":"constraints"
   };
-  const leftover = [];
-  text.split(/\n{2,}/).forEach(block=>{
-    const nl = block.indexOf("\n");
-    const first = (nl < 0 ? block : block.slice(0, nl)).trim();
-    const rest = nl < 0 ? "" : block.slice(nl + 1).trim();
-    let label = (first.match(/^【([^】]+)】$/) || [])[1];
-    let body = rest;
-    if(!label){
-      // 兼容精简版的「标签：内容」同行写法（如「任务：写一个…」）
-      const inline = first.match(/^(角色|任务|背景|背景上下文|输出格式|参考示例|示例|约束|约束条件)[：:]\s*([\s\S]*)$/);
-      if(inline){
-        label = inline[1];
-        body = [inline[2].trim(), rest].filter(Boolean).join("\n");
-      }else if(!rest){
-        body = block.trim();
-      }
-    }else if(nl < 0){
-      body = "";
+  const skipLabels = {"推理":1, "推理过程":1, "推理要求":1};
+  const fields = {}, examples = [], leftovers = [];
+  let cur = null;
+  const flushCur = ()=>{
+    if(!cur) return;
+    const c = cur;
+    cur = null;
+    if(c.kind === "skip") return;
+    while(c.lines.length && !c.lines[0].trim()) c.lines.shift();
+    while(c.lines.length && !c.lines[c.lines.length - 1].trim()) c.lines.pop();
+    if(!c.lines.length) return;
+    if(c.kind === "field"){
+      let body = c.lines.join("\n").trim();
+      // 精简版任务不带「请完成以下任务：」前缀，回填时补回，切完整版口径一致
+      if(c.key === "task" && body && !/^请完成以下任务/.test(body)) body = "请完成以下任务：" + body;
+      fields[c.key] = body;
+    }else if(c.kind === "example"){
+      parseExampleBlock(c.lines.join("\n")).forEach(p=>examples.push(p));
+    }else{
+      leftovers.push(c.lines.join("\n").trim());
     }
-    if(label === "推理" || label === "推理过程") return; // CoT 由开关管理
-    if(label && labelMap[label]){
-      const key = labelMap[label];
-      if(key === "example"){
-        const pairs = [...body.matchAll(/输入[：:]\s*([\s\S]*?)\n\s*输出[：:]\s*([\s\S]*?)(?=\n\n示例\s*\d+[：:]|$)/g)]
-          .map(m=>({input:m[1].trim(), output:m[2].trim()}));
-        if(pairs.length){ exampleItems = pairs; presetExampleCount = 0; renderExampleList(); }
-      }else if(els[key]){
-        // 精简版任务不带「请完成以下任务：」前缀，回填时补回，切完整版口径一致
-        els[key].value = (key === "task" && body && !/^请完成以下任务/.test(body))
-          ? "请完成以下任务：" + body : body;
-      }
-    }else if(body){
-      leftover.push(block.trim());
+  };
+  String(text || "").replace(/\r\n?/g, "\n").split("\n").forEach(line=>{
+    const t = line.trim();
+    let label = null, inlineBody = null, m;
+    if((m = t.match(/^#{1,4}\s+(.+?)\s*$/))){
+      label = m[1].trim();
+    }else if((m = t.match(/^【([^】]+)】$/))){
+      label = m[1].trim();
+    }else if((m = t.match(/^(角色|任务|背景|背景上下文|输出格式|参考示例|示例|约束|约束条件|推理要求|推理过程|推理)[：:]\s*(.*)$/))){
+      label = m[1];
+      inlineBody = m[2];
+    }else if(/^示例\s*\d+\s*$/.test(t)){
+      label = "示例";
     }
+    if(label){
+      label = label.replace(/^示例\s*\d+$/, "示例");
+      flushCur();
+      if(skipLabels[label]){ cur = {kind:"skip", lines:[]}; return; }
+      if(labelMap[label] === "example") cur = {kind:"example", lines:[]};
+      else if(labelMap[label]) cur = {kind:"field", key:labelMap[label], lines:[]};
+      else cur = {kind:"other", lines:[line]};
+      if(inlineBody != null && inlineBody.trim()) cur.lines.push(inlineBody.trim());
+      return;
+    }
+    if(!cur) cur = {kind:"other", lines:[line]};
+    else cur.lines.push(line);
   });
-  if(leftover.length && els.constraints){
-    const extra = leftover.join("\n\n");
+  flushCur();
+  return {fields, examples, leftovers};
+}
+
+// 直接在最终提示词上改字后，把改动回填到六要素，避免两处内容打架。
+function syncFromAssembled(){
+  const text = $("assembled").value;
+  renderTokenStat(text);
+  renderVarBox();
+  const parsed = parseAssembled(text);
+  ["role","task","context","format","constraints"].forEach(k=>{
+    if(els[k] && parsed.fields[k] !== undefined) els[k].value = parsed.fields[k];
+  });
+  if(parsed.examples.length){
+    exampleItems = parsed.examples;
+    presetExampleCount = 0;
+    renderExampleList();
+  }
+  if(parsed.leftovers.length && els.constraints){
+    const extra = parsed.leftovers.join("\n\n");
     if(!els.constraints.value.includes(extra)){
       els.constraints.value = (els.constraints.value ? els.constraints.value + "\n\n" : "") + extra;
     }
@@ -659,47 +738,103 @@ function renderChecks(){
   });
 }
 
-// ---------- 草稿自动保存 ----------
-// 刷新或重开页面时恢复上一次的需求、场景与六要素，不必重新输入。
+// ---------- 草稿自动保存与状态快照 ----------
+// 一份快照包含需求、场景、输出形态、六要素、示例、变量取值与最终文本。
+// 草稿、提示词库版本都用它，载入时一键还原整个工作区。
+function captureState(){
+  const text = $("assembled") ? $("assembled").value : "";
+  return {
+    name: currentName,
+    need: getNeed(),
+    scene: currentScene,
+    sceneAuto,
+    formatMode: promptFormat,
+    cotEnabled,
+    fields: {
+      role: els.role ? els.role.value : "",
+      task: els.task ? els.task.value : "",
+      context: els.context ? els.context.value : "",
+      format: els.format ? els.format.value : "",
+      constraints: els.constraints ? els.constraints.value : ""
+    },
+    examples: exampleItems.map(p=>({input:p.input, output:p.output})),
+    preset: presetExampleCount,
+    vars: {...varValues},
+    text
+  };
+}
+
+// 旧草稿是扁平字段 + compactMode 布尔值，转成新结构继续可用
+function draftToState(d){
+  if(d.fields) return d;
+  return {
+    name: d.name || "",
+    need: d.need,
+    scene: d.scene,
+    sceneAuto: d.sceneAuto,
+    formatMode: d.compactMode === false ? "full" : "compact",
+    cotEnabled: d.cotEnabled,
+    fields: {role:d.role, task:d.task, context:d.context, format:d.format, constraints:d.constraints},
+    examples: d.examples,
+    preset: d.preset,
+    vars: {},
+    text: ""
+  };
+}
+
+function applyState(s){
+  currentScene = SCENES[s.scene] ? s.scene : "general";
+  sceneAuto = s.sceneAuto !== false;
+  promptFormat = normalizeFormat(s.formatMode);
+  cotEnabled = s.cotEnabled !== false;
+  $("cotToggle").checked = cotEnabled;
+  syncFormatButtons();
+  setNeedValue(typeof s.need === "string" ? s.need : "");
+  autoFilledNeed = ""; // 草稿/库里的需求算用户自己的，切场景不覆盖
+  const f = s.fields || {};
+  exampleItems = Array.isArray(s.examples)
+    ? s.examples.filter(x=>x && typeof x.input === "string" && typeof x.output === "string")
+        .map(x=>({input:x.input, output:x.output}))
+    : [];
+  presetExampleCount = Number(s.preset) || 0;
+  varValues = (s.vars && typeof s.vars === "object" && !Array.isArray(s.vars)) ? {...s.vars} : {};
+  varRenderKey = "";
+  if(typeof s.name === "string" && s.name) currentName = s.name;
+  built = true;
+  renderScenes();
+  renderFields();
+  ["role","task","context","format","constraints"].forEach(k=>{
+    if(els[k]) els[k].value = typeof f[k] === "string" ? f[k] : "";
+  });
+  updateAssembled();
+  if(typeof s.text === "string" && s.text.trim()){
+    $("assembled").value = s.text;
+    renderTokenStat(s.text);
+    renderVarBox();
+  }
+  renderChecks();
+  saveDraft();
+  return true;
+}
+
 let draftTimer = null;
 function saveDraft(){
   if(!built) return;
   clearTimeout(draftTimer);
   draftTimer = setTimeout(()=>{
     try{
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        need: getNeed(), scene: currentScene, sceneAuto, compactMode, cotEnabled,
-        role: els.role.value, task: els.task.value, context: els.context.value,
-        format: els.format.value, constraints: els.constraints.value,
-        examples: exampleItems, preset: presetExampleCount
-      }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(captureState()));
     }catch(e){ /* 隐私模式等写入失败时静默降级 */ }
   }, 350);
 }
 function loadDraft(){
   try{
     const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
-    if(!d || typeof d.need !== "string" || !d.need.trim() || !SCENES[d.scene]) return false;
-    setNeedValue(d.need);
-    autoFilledNeed = ""; // 草稿里的需求算用户自己的，切场景不覆盖
-    currentScene = d.scene;
-    sceneAuto = d.sceneAuto !== false;
-    compactMode = d.compactMode !== false;
-    cotEnabled = d.cotEnabled !== false;
-    $("cotToggle").checked = cotEnabled;
-    $("btnFmtFull").classList.toggle("on", !compactMode);
-    $("btnFmtCompact").classList.toggle("on", compactMode);
-    ["role","task","context","format","constraints"].forEach(k=>{
-      if(els[k] && typeof d[k] === "string") els[k].value = d[k];
-    });
-    exampleItems = Array.isArray(d.examples)
-      ? d.examples.filter(x=>x && typeof x.input === "string" && typeof x.output === "string")
-      : [];
-    presetExampleCount = Number(d.preset) || 0;
-    renderExampleList();
-    renderScenes();
-    built = true;
-    updateAssembled();
+    if(!d || typeof d.need !== "string" || !SCENES[d.scene]) return false;
+    const st = draftToState(d);
+    const hasTask = st.fields && typeof st.fields.task === "string" && st.fields.task.trim();
+    if(!d.need.trim() && !hasTask) return false;
+    applyState(st);
     return true;
   }catch(e){ return false; }
 }
@@ -839,6 +974,478 @@ function clearHistory(){
   toast("已清空版本历史");
 }
 
+// ---------- 提示词库：命名保存、搜索、同名版本、载入 ----------
+// 借鉴 Prompt Optimizer 的收藏库与 Langfuse 的「同名写入即新版本」：每个条目
+// 保留最多 10 版完整工作区快照，载入时还原场景、形态、六要素与变量取值。
+let libItems = []; // [{id, name, scene, updatedAt, versions:[snapshot...]}]
+let libQuery = "";
+
+function libNewId(){
+  return "lib_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function normalizeLibItem(raw){
+  if(!raw || typeof raw !== "object") return null;
+  const name = String(raw.name || "").trim().slice(0, 40);
+  if(!name) return null;
+  let versions = [];
+  if(Array.isArray(raw.versions)){
+    versions = raw.versions.map(v=>{
+      if(!v || typeof v.text !== "string" || !v.text.trim()) return null;
+      const snap = {...v, text: v.text, t: Number(v.t) || Date.now()};
+      snap.formatMode = normalizeFormat(snap.formatMode);
+      if(!snap.name) snap.name = name;
+      return snap;
+    }).filter(Boolean);
+  }else if(typeof raw.text === "string" && raw.text.trim()){
+    versions = [{t: Number(raw.updatedAt) || Date.now(), text: raw.text, formatMode: "compact", name}];
+  }
+  if(!versions.length) return null;
+  versions.sort((a, b)=>(a.t || 0) - (b.t || 0));
+  if(versions.length > LIB_MAX_VERSIONS) versions = versions.slice(-LIB_MAX_VERSIONS);
+  return {
+    id: typeof raw.id === "string" && raw.id ? raw.id : libNewId(),
+    name,
+    scene: SCENES[raw.scene] ? raw.scene : "general",
+    updatedAt: Number(raw.updatedAt) || versions[versions.length - 1].t || Date.now(),
+    versions
+  };
+}
+function loadLib(){
+  try{
+    const raw = JSON.parse(localStorage.getItem(LIB_KEY) || "[]");
+    libItems = Array.isArray(raw) ? raw.map(normalizeLibItem).filter(Boolean) : [];
+  }catch(e){ libItems = []; }
+}
+function persistLib(){
+  try{ localStorage.setItem(LIB_KEY, JSON.stringify(libItems)); }catch(e){ /* 隐私模式等静默降级 */ }
+}
+function libDefaultName(){
+  const task = els.task ? els.task.value.replace(/^请完成以下任务[：:]\s*/, "") : "";
+  const base = (getNeed() || task || "未命名提示词").replace(/\s+/g, " ").trim();
+  return base.length > 18 ? base.slice(0, 18) + "…" : base;
+}
+function updateLibHint(){
+  const hint = $("libFormHint"), inp = $("libName");
+  if(!hint || !inp) return;
+  const name = inp.value.trim();
+  if(!name){ hint.textContent = "留空无法保存"; return; }
+  const ex = libItems.find(x=>x.name.toLowerCase() === name.toLowerCase());
+  hint.textContent = ex ? "同名，将存为 v" + (ex.versions.length + 1) : "将新建条目";
+}
+function openLibForm(){
+  if(!built || !$("assembled").value.trim()){ toast("请先生成提示词"); return; }
+  const form = $("libForm"), btn = $("btnLibSave"), inp = $("libName");
+  if(!form || !btn || !inp) return;
+  form.hidden = false;
+  btn.hidden = true;
+  inp.value = currentName || libDefaultName();
+  updateLibHint();
+  inp.focus();
+  inp.select();
+}
+function closeLibForm(){
+  const form = $("libForm"), btn = $("btnLibSave"), inp = $("libName");
+  if(form) form.hidden = true;
+  if(btn) btn.hidden = false;
+  if(inp) inp.value = "";
+}
+function saveToLibrary(rawName, silent){
+  const name = String(rawName || "").trim().slice(0, 40);
+  if(!name){ toast("请先给提示词起个名字"); if($("libName")) $("libName").focus(); return null; }
+  if(!built || !$("assembled").value.trim()){ toast("还没有可保存的提示词"); return null; }
+  const snap = captureState();
+  snap.t = Date.now();
+  let item = libItems.find(x=>x.name.toLowerCase() === name.toLowerCase());
+  if(item){
+    const last = item.versions[item.versions.length - 1];
+    if(last && last.text === snap.text){
+      if(!silent) toast("内容与「" + item.name + "」最新版相同");
+      closeLibForm();
+      currentName = item.name;
+      return item;
+    }
+    snap.name = item.name;
+    item.versions.push(snap);
+    if(item.versions.length > LIB_MAX_VERSIONS) item.versions.splice(0, item.versions.length - LIB_MAX_VERSIONS);
+    item.scene = snap.scene;
+    item.updatedAt = snap.t;
+    if(!silent) toast("已更新「" + item.name + "」为 v" + item.versions.length);
+  }else{
+    snap.name = name;
+    item = {id: libNewId(), name, scene: snap.scene, updatedAt: snap.t, versions: [snap]};
+    libItems.unshift(item);
+    if(!silent) toast("已存入提示词库");
+  }
+  currentName = item.name;
+  libItems.sort((a, b)=>(b.updatedAt || 0) - (a.updatedAt || 0));
+  persistLib();
+  closeLibForm();
+  renderLib();
+  saveDraft();
+  return item;
+}
+function loadSnapshot(snap){
+  if(!snap) return;
+  if(snap.fields){
+    applyState(snap);
+  }else{
+    // 兼容只存了文本的版本：按提示词内容回填
+    promptFormat = normalizeFormat(snap.formatMode);
+    syncFormatButtons();
+    if(snap.scene && SCENES[snap.scene]) currentScene = snap.scene;
+    sceneAuto = false;
+    exampleItems = [];
+    presetExampleCount = 0;
+    varValues = {};
+    varRenderKey = "";
+    setNeedValue("");
+    autoFilledNeed = "";
+    built = true;
+    renderScenes();
+    renderFields();
+    $("assembled").value = snap.text || "";
+    syncFromAssembled();
+  }
+  if(typeof snap.name === "string" && snap.name) currentName = snap.name;
+  saveDraft();
+}
+function loadFromLibrary(id, vIdx){
+  const item = libItems.find(x=>x.id === id);
+  if(!item) return false;
+  const idx = (typeof vIdx === "number" && vIdx >= 0 && vIdx < item.versions.length)
+    ? vIdx : item.versions.length - 1;
+  loadSnapshot(item.versions[idx]);
+  currentName = item.name;
+  closeLibForm();
+  closeDrawer();
+  saveDraft();
+  toast("已载入「" + item.name + "」" + (item.versions.length > 1 ? " v" + (idx + 1) : ""));
+  return true;
+}
+function deleteLibItem(id){
+  const item = libItems.find(x=>x.id === id);
+  if(!item) return;
+  if(typeof confirm === "function" && !confirm("删除提示词库中的「" + item.name + "」？此操作不可恢复。")) return;
+  libItems = libItems.filter(x=>x.id !== id);
+  if(currentName === item.name) currentName = "";
+  persistLib();
+  renderLib();
+  saveDraft();
+  toast("已删除「" + item.name + "」");
+}
+function renderLib(){
+  const list = $("libList");
+  if(!list) return;
+  if($("libCount")) $("libCount").textContent = libItems.length;
+  list.innerHTML = "";
+  const q = libQuery.trim().toLowerCase();
+  const items = libItems.filter(it=>{
+    if(!q) return true;
+    const last = it.versions[it.versions.length - 1];
+    const label = (SCENES[it.scene] && SCENES[it.scene].label) || "";
+    return (it.name + " " + label + " " + (last ? last.text : "")).toLowerCase().includes(q);
+  });
+  if(!items.length){
+    const empty = document.createElement("p");
+    empty.className = "lib-empty";
+    empty.textContent = q
+      ? "没有匹配「" + libQuery.trim() + "」的提示词。"
+      : "还没有保存的提示词。生成后点上方「保存当前提示词」，之后可随时载入复用、换输入再复制。";
+    list.appendChild(empty);
+    return;
+  }
+  items.forEach(it=>{
+    const last = it.versions[it.versions.length - 1];
+    const vars = promptVarNames(last.text);
+    const card = document.createElement("div");
+    card.className = "lib-item";
+
+    const top = document.createElement("div");
+    top.className = "lib-top";
+    const name = document.createElement("div");
+    name.className = "lib-name";
+    name.textContent = it.name;
+    name.title = it.name;
+    const ver = document.createElement("span");
+    ver.className = "lib-ver";
+    ver.textContent = "v" + it.versions.length;
+    ver.title = "同名再保存会追加新版本（最多 " + LIB_MAX_VERSIONS + " 版）";
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "lib-del";
+    del.textContent = "×";
+    del.title = "删除该提示词";
+    del.setAttribute("aria-label", "删除 " + it.name);
+    del.onclick = e=>{ if(e && e.stopPropagation) e.stopPropagation(); deleteLibItem(it.id); };
+    top.appendChild(name);
+    top.appendChild(ver);
+    top.appendChild(del);
+    card.appendChild(top);
+
+    const meta = document.createElement("div");
+    meta.className = "lib-meta";
+    meta.textContent = ((SCENES[it.scene] && SCENES[it.scene].label) || "通用") + " · " +
+      fmtHistTime(it.updatedAt) + " · 约 " + estimateTokens(last.text) + " tokens" +
+      (vars.length ? " · " + vars.length + " 个变量" : "");
+    card.appendChild(meta);
+
+    const snip = document.createElement("div");
+    snip.className = "lib-snip";
+    snip.textContent = last.text.replace(/\s+/g, " ").slice(0, 90);
+    card.appendChild(snip);
+
+    const acts = document.createElement("div");
+    acts.className = "lib-acts";
+    const loadBtn = document.createElement("button");
+    loadBtn.type = "button";
+    loadBtn.className = "btn sm lib-load";
+    loadBtn.textContent = "载入";
+    loadBtn.title = "载入到右侧工作区继续编辑";
+    loadBtn.onclick = ()=>loadFromLibrary(it.id);
+    acts.appendChild(loadBtn);
+    card.appendChild(acts);
+
+    if(it.versions.length > 1){
+      const det = document.createElement("details");
+      det.className = "lib-versions";
+      const sm = document.createElement("summary");
+      sm.textContent = "历史版本（" + it.versions.length + "）";
+      det.appendChild(sm);
+      for(let vi = it.versions.length - 1; vi >= 0; vi--){
+        const v = it.versions[vi];
+        const row = document.createElement("div");
+        row.className = "lib-ver-item";
+        const txt = document.createElement("span");
+        txt.textContent = "v" + (vi + 1) + " · " + fmtHistTime(v.t || it.updatedAt) + " · 约 " + estimateTokens(v.text || "") + " tokens";
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn sm";
+        b.textContent = "载入";
+        b.onclick = ()=>loadFromLibrary(it.id, vi);
+        row.appendChild(txt);
+        row.appendChild(b);
+        det.appendChild(row);
+      }
+      card.appendChild(det);
+    }
+    list.appendChild(card);
+  });
+}
+
+function closeDrawer(){
+  const sb = $("sidebar"), bd = $("backdrop"), btn = $("btnLibToggle");
+  if(sb) sb.classList.remove("open");
+  if(bd) bd.classList.remove("show");
+  if(btn) btn.setAttribute("aria-expanded", "false");
+}
+function openDrawer(){
+  const sb = $("sidebar"), bd = $("backdrop"), btn = $("btnLibToggle");
+  if(sb) sb.classList.add("open");
+  if(bd) bd.classList.add("show");
+  if(btn) btn.setAttribute("aria-expanded", "true");
+}
+
+// ---------- 导出 / 导入：可移植提示词资产与整库备份 ----------
+function safeFileName(s){
+  return String(s || "prompt").replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "prompt";
+}
+function downloadFile(filename, content, mime){
+  const blob = new Blob([content], {type: mime || "text/plain;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(()=>URL.revokeObjectURL(url), 1500);
+}
+// 借鉴 Prompty 的可移植资产：YAML 元信息头 + 正文，单个 .md 文件即可带走与再导入
+function buildPromptAsset(){
+  const text = $("assembled").value;
+  const name = currentName || libDefaultName();
+  const vars = promptVarNames(text);
+  return [
+    "---",
+    "app: prompt-workshop",
+    "name: " + JSON.stringify(name),
+    "scene: " + currentScene,
+    "format: " + promptFormat,
+    "vars: [" + vars.map(v=>JSON.stringify(v)).join(", ") + "]",
+    "exported: " + new Date().toISOString(),
+    "---",
+    "",
+    text,
+    ""
+  ].join("\n");
+}
+function exportCurrent(){
+  const text = $("assembled").value.trim();
+  if(!text){ toast("还没有可导出的提示词"); return false; }
+  const name = currentName || libDefaultName();
+  downloadFile(safeFileName(name) + ".md", buildPromptAsset(), "text/markdown;charset=utf-8");
+  toast("已导出 Markdown 文件（含元信息头，可再导入）");
+  return true;
+}
+function buildBackupData(){
+  return {
+    app: "prompt-workshop",
+    kind: "backup",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    library: libItems,
+    history: histItems
+  };
+}
+function backupName(){
+  const d = new Date(), p = n=>String(n).padStart(2, "0");
+  return "prompt-workshop-backup-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) +
+    "-" + p(d.getHours()) + p(d.getMinutes()) + ".json";
+}
+function exportBackup(){
+  if(!libItems.length && !histItems.length){
+    toast("提示词库和历史都是空的，暂无可备份内容");
+    return false;
+  }
+  downloadFile(backupName(), JSON.stringify(buildBackupData(), null, 2), "application/json;charset=utf-8");
+  toast("已导出备份（提示词 " + libItems.length + " 个 · 历史 " + histItems.length + " 条）");
+  return true;
+}
+function parsePromptFile(src, filename){
+  let name = String(filename || "").replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
+  let scene = currentScene, formatMode = promptFormat, body = src;
+  if(src.startsWith("---\n")){
+    const end = src.indexOf("\n---", 4);
+    if(end > 0){
+      const head = src.slice(4, end);
+      body = src.slice(end + 4).replace(/^\n/, "").trim();
+      const get = key=>{
+        const m = head.match(new RegExp("^" + key + "\\s*:\\s*(.*)$", "m"));
+        if(!m) return "";
+        const v = m[1].trim();
+        if(v.startsWith('"')){
+          try{ return JSON.parse(v); }catch(e){ return v.replace(/^"|"$/g, ""); }
+        }
+        return v;
+      };
+      const nm = get("name");
+      if(nm) name = nm;
+      const sc = get("scene");
+      if(SCENES[sc]) scene = sc;
+      const fm = get("format");
+      if(fm === "compact" || fm === "markdown" || fm === "full") formatMode = fm;
+    }
+  }
+  return {name: (name || "导入的提示词").slice(0, 40), scene, formatMode, text: body.trim()};
+}
+function mergeHistoryItems(list){
+  let added = 0;
+  (Array.isArray(list) ? list : []).forEach(raw=>{
+    if(!raw || typeof raw.text !== "string" || !raw.text.trim()) return;
+    const t = String(raw.text).trim();
+    if(histItems.some(x=>x.text === t)) return;
+    histItems.push({t: Number(raw.t) || Date.now(), text: t});
+    added++;
+  });
+  if(added){
+    histItems.sort((a, b)=>b.t - a.t);
+    if(histItems.length > HIST_MAX) histItems.length = HIST_MAX;
+    persistHistory();
+    histDiffKey = null;
+    renderHistory();
+    renderHistDiff();
+  }
+  return added;
+}
+function importText(text, filename){
+  const src = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim();
+  if(!src){ toast("文件内容为空"); return false; }
+  if(src[0] === "{"){
+    let data;
+    try{ data = JSON.parse(src); }catch(e){ throw new Error("JSON 解析失败"); }
+    if(Array.isArray(data)) data = {library: data};
+    if(!data || (data.app && data.app !== "prompt-workshop") ||
+       (!Array.isArray(data.library) && !Array.isArray(data.history))){
+      throw new Error("不是本工具导出的备份文件");
+    }
+    let added = 0, merged = 0;
+    (Array.isArray(data.library) ? data.library : []).forEach(raw=>{
+      const item = normalizeLibItem(raw);
+      if(!item) return;
+      const ex = libItems.find(x=>x.name.toLowerCase() === item.name.toLowerCase());
+      if(ex){
+        item.versions.forEach(v=>{
+          if(!ex.versions.some(x=>x.text === v.text)){ ex.versions.push(v); added++; }
+        });
+        ex.versions.sort((a, b)=>(a.t || 0) - (b.t || 0));
+        if(ex.versions.length > LIB_MAX_VERSIONS) ex.versions.splice(0, ex.versions.length - LIB_MAX_VERSIONS);
+        ex.updatedAt = Math.max(ex.updatedAt || 0, item.updatedAt || 0);
+        merged++;
+      }else{
+        libItems.push(item);
+        added++;
+      }
+    });
+    libItems.sort((a, b)=>(b.updatedAt || 0) - (a.updatedAt || 0));
+    persistLib();
+    renderLib();
+    const hAdded = mergeHistoryItems(data.history);
+    toast("备份已导入：提示词 +" + added + (merged ? "（合并同名 " + merged + " 个）" : "") +
+      (hAdded ? "，历史 +" + hAdded : ""));
+    return true;
+  }
+  // 单个提示词文件（Markdown / 纯文本）
+  const info = parsePromptFile(src, filename || "");
+  currentScene = SCENES[info.scene] ? info.scene : "general";
+  sceneAuto = false;
+  promptFormat = normalizeFormat(info.formatMode);
+  syncFormatButtons();
+  setNeedValue("");
+  autoFilledNeed = "";
+  exampleItems = [];
+  presetExampleCount = 0;
+  varValues = {};
+  varRenderKey = "";
+  currentName = info.name;
+  built = true;
+  renderScenes();
+  renderFields();
+  $("assembled").value = info.text;
+  syncFromAssembled();
+  if(!els.task.value.trim() && !els.role.value.trim()){
+    // 纯文本没有块头：整段当任务，避免内容只落在约束里
+    els.task.value = "请完成以下任务：" + info.text;
+  }
+  const item = saveToLibrary(info.name, true);
+  closeDrawer();
+  saveDraft();
+  toast("已导入提示词「" + (item ? item.name : info.name) + "」并存入提示词库");
+  return true;
+}
+function handleImportFile(file){
+  const reader = new FileReader();
+  reader.onload = ()=>{
+    try{ importText(String(reader.result || ""), file.name || ""); }
+    catch(err){ toast("导入失败：" + (err && err.message ? err.message : "文件格式不支持")); }
+  };
+  reader.onerror = ()=>toast("读取文件失败");
+  reader.readAsText(file, "utf-8");
+}
+
+// ---------- 主题 ----------
+function applyTheme(theme){
+  document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+}
+function initTheme(){
+  let t = "";
+  try{ t = localStorage.getItem(THEME_KEY) || ""; }catch(e){ /* 忽略 */ }
+  if(t !== "dark" && t !== "light"){
+    t = (typeof window !== "undefined" && window.matchMedia &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+  }
+  applyTheme(t);
+}
+
 async function copyText(){
   const raw = $("assembled").value;
   if(!raw){ toast("还没有可复制的提示词"); return; }
@@ -862,34 +1469,66 @@ async function copyText(){
 }
 
 function init(){
+  initTheme();
+  loadLib();
   loadHistory();
   renderHistory();
   renderScenes();
   renderFields();
+  renderLib();
+  syncFormatButtons();
 
   $("btnBuild").onclick = buildPrompt;
-  // 快捷键：需求框里写完后 Ctrl/⌘ + Enter 直接生成
+  // 快捷键：需求框里写完后 Ctrl/⌘ + Enter 直接生成；Esc 收起抽屉与命名表单
   document.addEventListener("keydown", e=>{
     if((e.ctrlKey || e.metaKey) && e.key === "Enter"){ e.preventDefault(); buildPrompt(); }
+    if(e.key === "Escape"){ closeLibForm(); closeDrawer(); }
   });
   // 需求文本被改动后把「自动填入」标记清掉，此后再选场景不会覆盖用户写的需求
   $("need").addEventListener("input", ()=>{ autoFilledNeed = ""; saveDraft(); });
   $("cotToggle").onchange = e=>{ cotEnabled = e.target.checked; updateAssembled(); };
   $("assembled").addEventListener("input", syncFromAssembled);
-  const setCompact = on=>{
-    compactMode = on;
-    $("btnFmtFull").classList.toggle("on", !on);
-    $("btnFmtCompact").classList.toggle("on", on);
-    updateAssembled();
-  };
-  $("btnFmtFull").onclick = ()=>setCompact(false);
-  $("btnFmtCompact").onclick = ()=>setCompact(true);
+  $("btnFmtCompact").onclick = ()=>setFormat("compact");
+  $("btnFmtMd").onclick = ()=>setFormat("markdown");
+  $("btnFmtFull").onclick = ()=>setFormat("full");
   $("btnCopy").onclick = copyText;
+  $("btnExport").onclick = exportCurrent;
   $("btnSaveVer").onclick = ()=>{
     if(!built){ toast("请先生成提示词"); return; }
     recordSnapshot($("assembled").value);
   };
   $("btnHistClear").onclick = clearHistory;
+
+  // 提示词库侧栏
+  $("btnLibSave").onclick = openLibForm;
+  $("btnLibOk").onclick = ()=>saveToLibrary($("libName").value);
+  $("btnLibCancel").onclick = closeLibForm;
+  $("libName").addEventListener("keydown", e=>{
+    if(e.key === "Enter"){ e.preventDefault(); saveToLibrary($("libName").value); }
+    else if(e.key === "Escape"){ e.preventDefault(); closeLibForm(); }
+  });
+  $("libName").addEventListener("input", updateLibHint);
+  $("libSearch").addEventListener("input", e=>{ libQuery = e.target.value; renderLib(); });
+  $("btnLibToggle").onclick = ()=>{
+    if($("sidebar").classList.contains("open")) closeDrawer(); else openDrawer();
+  };
+  $("btnSideClose").onclick = closeDrawer;
+  $("backdrop").onclick = closeDrawer;
+  $("btnBackupOut").onclick = exportBackup;
+  $("btnImport").onclick = ()=>$("fileIn").click();
+  $("fileIn").addEventListener("change", e=>{
+    const f = e.target.files && e.target.files[0];
+    if(f) handleImportFile(f);
+    e.target.value = "";
+  });
+
+  // 主题切换（记忆到本机）
+  $("btnTheme").onclick = ()=>{
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    try{ localStorage.setItem(THEME_KEY, next); }catch(e){ /* 忽略 */ }
+  };
+
   $("btnExample").onclick = ()=>{
     const ex = EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)];
     setNeedValue(ex.need);
