@@ -71,7 +71,8 @@
 
         <label class="field-label">任务场景（决定提示词的专业身份与风格）</label>
         <div class="scenes" id="scenes"></div>
-        <p class="hint" style="margin:8px 0 0">切换场景只改专业身份与输出格式；需求框里自己写的内容不会被覆盖。</p>
+        <div class="sugg" id="sceneSugg" aria-label="当前场景参考问法"></div>
+        <p class="hint" style="margin:8px 0 0">切换场景只改专业身份与输出格式；需求框里自己写的内容不会被覆盖。点上方参考问法可直接填入需求并生成。</p>
 
         <div class="row">
           <button class="btn primary" id="btnBuild" title="快捷键 Ctrl / ⌘ + Enter">
@@ -94,7 +95,7 @@
             <span class="fmt-switch" id="fmtSwitch" role="group" aria-label="提示词输出形态">
               <button type="button" class="on" id="btnFmtCompact" title="标签：内容，只留硬信息，最省 token">精简</button>
               <button type="button" id="btnFmtMd" title="## 标题分块 + 约束 - 列表 + 示例代码块">Markdown 结构</button>
-              <button type="button" id="btnFmtFull" title="【标签】+ 场景背景与预置示例 + 完整高效输出要求">完整版</button>
+              <button type="button" id="btnFmtFull" title="【标签】+ 场景背景与预置示例 + 分小节输出规格 + 完整高效输出要求">完整版</button>
             </span>
           </div>
           <textarea id="assembled" spellcheck="false"></textarea>
@@ -187,8 +188,8 @@
     <details class="help">
       <summary>使用说明与提示</summary>
       <div class="help-body">
-        <p><b>生成</b>：第 1 步写一句需求并选场景（不选会按关键词自动判断），点「生成结构化提示词」或按 <code>Ctrl / ⌘ + Enter</code>。</p>
-        <p><b>微调</b>：第 2 步可直接改最终提示词，改动会回填各要素；展开「调整要素」可逐项改角色、任务、背景、执行步骤、输出格式、示例与约束，并开关执行步骤。三种形态：精简（默认，<code>标签：内容</code>，最省 token）/ Markdown 结构（<code>## 标题</code> 分块、约束 <code>- 列表</code>、示例代码块）/ 完整版（<code>【标签】</code>、场景背景与预置示例、完整高效输出要求）。切换后下方会显示当前形态说明。</p>
+        <p><b>生成</b>：第 1 步写一句需求并选场景（不选会按关键词自动判断），场景下方有该场景的参考问法，点一下即可填入并生成；也可点「生成结构化提示词」或按 <code>Ctrl / ⌘ + Enter</code>。</p>
+        <p><b>微调</b>：第 2 步可直接改最终提示词，改动会回填各要素；展开「调整要素」可逐项改角色、任务、背景、执行步骤、输出格式、示例与约束，并开关执行步骤。三种形态：精简（默认，<code>标签：内容</code>，最省 token）/ Markdown 结构（<code>## 标题</code> 分块、约束 <code>- 列表</code>、示例代码块）/ 完整版（<code>【标签】</code>、场景背景与预置示例、<strong>分小节输出规格</strong>与完整高效输出要求）。切换后下方会显示当前形态说明。</p>
         <p><b>复用</b>：在提示词里写 <code>{{变量名}}</code>（如 <code>{{原文}}</code>）会自动出现取值框，复制时替换成所填内容；左侧「提示词库」可把当前提示词命名保存，同名再存追加新版本（最多 10 版），支持搜索、载入、删除与查看旧版。</p>
         <p><b>带走</b>：「导出 .md」下载当前提示词（YAML 元信息头记录名称、场景、形态、变量）；「导出备份 / 导入文件」用于备份或迁移提示词库与版本历史（JSON 合并去重），也可直接导入 <code>.md</code> / <code>.txt</code> 提示词文件。</p>
         <p><b>自检</b>：下方检查注入防护、防泄露、事实与不确定性、隐私脱敏四类风险，缺失项可点「一键补上」把对应约束追加进提示词；同时检查互相矛盾的指令（如格式要分点、约束又禁止列表），只提示、需手动统一口径。</p>
