@@ -239,8 +239,7 @@ function assembleExamples(){
 // 思考过程不落地这件事，交给【高效输出要求】统一说明，不再单独写一段「推理过程」。
 function stepsText(){
   if(!cotEnabled) return "";
-  const s = SCENES[currentScene];
-  const raw = s ? sceneField(s.steps, getNeed()) : "";
+  const raw = sceneValue(currentScene, "steps", getNeed());
   const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
   return list
     .map((t, i)=>(i + 1) + ") " + String(t || "").trim())
@@ -248,8 +247,9 @@ function stepsText(){
     .join("\n");
 }
 
-// —— 提示词逻辑联网更新：借鉴 Langfuse 的客户端缓存 + 内置回退与 promptfoo 的远程引用，
-// 把「推理顺序 / 高效输出要求 / 示例隔离说明」放到仓库根目录 prompt-logic.json，点「联网更新」才拉取，失败继续用旧逻辑。
+// —— 提示词逻辑全程联网：逻辑包（高效输出要求 / 示例隔离说明 / 12 个场景模板）放在仓库根目录
+// prompt-logic.json。打开页面、网络恢复、切回标签页时自动拉取最新版，校验后写入本机缓存并立即生效；
+// 拉取失败才回退上次缓存或内置模板。参考 Langfuse 客户端缓存 + 内置回退、promptfoo 远程引用。
 const LOGIC_KEY = "prompt_workshop_logic_v1";
 const LOGIC_URLS = [
   "https://raw.githubusercontent.com/limithue/prompt-workshop/main/prompt-logic.json",
@@ -258,96 +258,181 @@ const LOGIC_URLS = [
 ];
 let logicPack = null;
 let logicBusy = false;
+let logicState = "idle"; // idle | loading | online | offline
+let logicLastTry = 0;
 
 function builtinLogic(){
-  return {version:"3", updatedAt:"", note:"", source:"builtin", fetchedAt:0, compactEff:COMPACT_EFF, fullEff:EFFICIENCY_RULE, exampleNote:EXAMPLE_NOTE};
+  return {version:"4", updatedAt:"", note:"", source:"builtin", fetchedAt:0,
+    compactEff:COMPACT_EFF, fullEff:EFFICIENCY_RULE, exampleNote:EXAMPLE_NOTE, scenes:null};
 }
 function activeLogic(){ return logicPack || builtinLogic(); }
 function activeEff(){ return activeLogic().fullEff; }
 function activeCompactEff(){ return activeLogic().compactEff; }
 function activeExampleNote(){ return activeLogic().exampleNote; }
+
 // 远程文本统一压成单行并限长：换行会破坏「标签：内容」的精简版格式，超长内容也不该灌进提示词
 function cleanLogic(raw){
   if(!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const one = s => String(s).replace(/\s+/g, " ").trim();
   const txt = (s, min, max)=>{ const t = typeof s === "string" ? one(s) : ""; return t.length >= min ? t.slice(0, max) : ""; };
+  const cleanScene = (sc, allowAlt)=>{
+    if(!sc || typeof sc !== "object" || Array.isArray(sc)) return null;
+    const out = {};
+    [["role",160],["context",160],["format",260],["example",260],["constraints",220]].forEach(([k, max])=>{
+      const t = txt(sc[k], 1, max);
+      if(t) out[k] = t;
+    });
+    if(Array.isArray(sc.steps)){
+      const st = sc.steps.slice(0, 6).map(s=>txt(s, 1, 140)).filter(Boolean);
+      if(st.length) out.steps = st;
+    }
+    if(allowAlt){
+      const essay = cleanScene(sc.essay, false), plain = cleanScene(sc.plain, false);
+      if(essay) out.essay = essay;
+      if(plain) out.plain = plain;
+    }
+    return Object.keys(out).length ? out : null;
+  };
   const pack = {};
   if(typeof raw.version === "number" || typeof raw.version === "string") pack.version = String(raw.version).trim().slice(0, 20);
   if(raw.updatedAt) pack.updatedAt = String(raw.updatedAt).trim().slice(0, 20);
-  if(raw.note) pack.note = String(raw.note).trim().slice(0, 160);
+  if(raw.note) pack.note = String(raw.note).trim().slice(0, 200);
   [["compactEff", 8, 400], ["exampleNote", 4, 120], ["fullEff", 16, 800]].forEach(([k, min, max])=>{
     const t = txt(raw[k], min, max);
     // 完整版高效输出要求必须带【高效输出要求】块头，否则拼进约束与回填时会错位
     if(t && (k !== "fullEff" || t.startsWith("【高效输出要求】"))) pack[k] = k === "fullEff" ? "\n\n" + t : t;
   });
-  // 旧包的 cot（每场景「内部推理顺序」）已被内置 steps 取代，字段直接忽略；
-  // 未知字段本来就不进 pack，不用额外删。
-  return (pack.compactEff || pack.fullEff || pack.exampleNote) ? pack : null;
+  // 场景模板只接受内置已有场景与白名单字段，未知场景/字段一律丢弃，防止远程内容注入别的指令
+  if(raw.scenes && typeof raw.scenes === "object" && !Array.isArray(raw.scenes)){
+    const scenes = {};
+    Object.keys(raw.scenes).forEach(k=>{
+      if(!SCENES[k]) return;
+      const c = cleanScene(raw.scenes[k], k === "writing");
+      if(c) scenes[k] = c;
+    });
+    if(Object.keys(scenes).length) pack.scenes = scenes;
+  }
+  return (pack.compactEff || pack.fullEff || pack.exampleNote || pack.scenes) ? pack : null;
+}
+function remoteScene(key, need){
+  const r = activeLogic().scenes && activeLogic().scenes[key];
+  if(!r) return null;
+  // 写作场景线上分「作文 / 文案」两套，其余场景直接是一套字段
+  if(r.essay || r.plain){
+    const pick = ESSAY_RE.test(need || "") ? r.essay : r.plain;
+    return pick || r.essay || r.plain || null;
+  }
+  return r;
+}
+// 场景字段取值：在线逻辑包有该字段就用线上的，否则回退内置模板
+function sceneValue(key, field, need){
+  const r = remoteScene(key, need);
+  if(r && r[field] !== undefined && !(Array.isArray(r[field]) && !r[field].length)) return r[field];
+  const base = SCENES[key];
+  return base ? sceneField(base[field], need) : "";
 }
 function dropAll(text, list){ return list.reduce((t, s)=> s ? t.split(s).join("") : t, String(text || "")); }
 function stripEff(text){ return dropAll(text, [EFFICIENCY_RULE, activeEff()]); }
 function stripCompactEff(text){ return dropAll(text, [COMPACT_EFF, activeCompactEff()]); }
 function useLogic(pack, source, fetchedAt){
   const prevEff = activeEff();
+  // 当前提示词若仍是自动模板生成且没被手改过，换逻辑后直接按新模板重排，用户不用再点生成
+  const same = built && builtSnapshot && builtNeed === getNeed() && fieldSnapshot() === builtSnapshot;
   logicPack = pack ? Object.assign(builtinLogic(), pack, {source:source, fetchedAt:fetchedAt || 0}) : null;
-  if(built && els.constraints){
-    // 换逻辑后约束里残留的旧版高效输出要求要先剥掉，再按新逻辑重排，避免新旧两段叠加
+  if(same){
+    buildPrompt(true);
+  }else if(built && els.constraints){
+    // 用户改过的内容保留，只把约束里上一版高效输出要求剥掉，避免新旧两段叠加
     els.constraints.value = els.constraints.value.split(prevEff).join("").trim();
     updateAssembled();
   }
   syncLogicUi();
 }
 function syncLogicUi(){
-  const stat = $("logicStat"), reset = $("btnLogicReset");
+  const stat = $("logicStat");
   if(!stat) return;
   const d = activeLogic();
-  const src = d.source === "builtin" ? "内置" : d.source === "remote" ? "在线" : "本机缓存";
-  stat.textContent = src + " v" + d.version + (d.updatedAt ? " · " + d.updatedAt : "");
+  const ver = "v" + d.version + (d.updatedAt ? " · " + d.updatedAt : "");
+  let text;
+  if(logicState === "loading") text = "联网同步中…（当前 " + (d.source === "cache" ? "缓存 " : d.source === "remote" ? "在线 " : "内置 ") + ver + "）";
+  else if(d.source === "remote") text = "在线 " + ver + (logicState === "offline" ? "（本次刷新失败，沿用上次）" : "");
+  else if(d.source === "cache") text = "离线 · 本机缓存 " + ver;
+  else text = "离线 · 内置 " + ver;
+  stat.textContent = text;
   stat.title = d.note || "";
-  if(reset) reset.hidden = d.source === "builtin";
 }
 function loadLogic(){
   try{
     const d = JSON.parse(localStorage.getItem(LOGIC_KEY) || "null");
     const pack = cleanLogic(d);
-    if(pack){ useLogic(pack, "cache", Number(d.fetchedAt) || 0); return; }
+    if(pack){ logicPack = Object.assign(builtinLogic(), pack, {source:"cache", fetchedAt:Number(d.fetchedAt) || 0}); return syncLogicUi(); }
   }catch(e){ /* 缓存损坏回退内置 */ }
   logicPack = null;
   syncLogicUi();
 }
-async function updateLogic(){
-  if(logicBusy) return;
+async function fetchLogic(url){
+  const ctl = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ctl ? setTimeout(()=>{ try{ ctl.abort(); }catch(e){} }, 5000) : null;
+  try{
+    const res = await fetch(url + "?t=" + Date.now(), {cache:"no-store", signal: ctl ? ctl.signal : undefined});
+    if(!res.ok) return {err:"HTTP " + res.status};
+    const text = await res.text();
+    if(text.length > 80000) return {err:"内容过大"};
+    let data = null;
+    try{ data = JSON.parse(text); }catch(e){ return {err:"格式不合法"}; }
+    const pack = cleanLogic(data);
+    return pack ? {pack} : {err:"字段不合法"};
+  }catch(e){
+    return {err:"网络不可达"};
+  }finally{
+    if(timer) clearTimeout(timer);
+  }
+}
+async function updateLogic(opt){
+  const silent = !!(opt && opt.silent === true);
+  if(logicBusy) return false;
   logicBusy = true;
+  logicState = "loading";
+  logicLastTry = Date.now();
   const btn = $("btnLogicUpd");
-  if(btn){ btn.disabled = true; btn.textContent = "更新中…"; }
+  if(btn){ btn.disabled = true; btn.textContent = "同步中…"; }
+  syncLogicUi();
   try{
     let pack = null, err = "";
     for(const url of LOGIC_URLS){
-      try{
-        const res = await fetch(url + "?t=" + Date.now(), {cache:"no-store"});
-        if(!res.ok){ err = "HTTP " + res.status; continue; }
-        const text = await res.text();
-        if(text.length > 30000){ err = "内容过大"; continue; }
-        try{ pack = cleanLogic(JSON.parse(text)); }catch(e){ pack = null; }
-        if(pack) break;
-        err = "格式不合法";
-      }catch(e){ err = "网络不可达"; }
+      const r = await fetchLogic(url);
+      if(r.pack){ pack = r.pack; break; }
+      err = r.err;
     }
-    if(!pack){ toast("联网更新失败，继续使用当前逻辑（" + (err || "无法连接") + "）"); return; }
+    if(!pack){
+      logicState = "offline";
+      if(!silent){
+        const d = activeLogic();
+        toast("联网同步失败（" + (err || "无法连接") + "），继续使用" +
+          (d.source === "cache" ? "本机缓存" : d.source === "remote" ? "当前在线" : "内置") + " v" + d.version);
+      }
+      return false;
+    }
+    const prevV = activeLogic().version;
     useLogic(pack, "remote", Date.now());
     try{
       localStorage.setItem(LOGIC_KEY, JSON.stringify(Object.assign({}, pack, {source:"remote", fetchedAt:logicPack.fetchedAt})));
     }catch(e){ /* 本机存储满时本次仍生效 */ }
-    toast("提示词逻辑已更新到在线 v" + logicPack.version);
+    logicState = "online";
+    syncLogicUi();
+    if(!silent) toast("提示词逻辑已同步：在线 v" + logicPack.version);
+    else if(prevV !== logicPack.version) toast("提示词逻辑已自动联网同步：在线 v" + logicPack.version);
+    return true;
   }finally{
     logicBusy = false;
-    if(btn){ btn.disabled = false; btn.textContent = "联网更新"; }
+    if(btn){ btn.disabled = false; btn.textContent = "立即同步"; }
+    syncLogicUi();
   }
 }
-function resetLogic(){
-  try{ localStorage.removeItem(LOGIC_KEY); }catch(e){ /* 忽略 */ }
-  useLogic(null, "builtin", 0);
-  toast("已恢复内置提示词逻辑");
+function autoSyncLogic(){
+  if(logicBusy) return;
+  if(Date.now() - logicLastTry < 3000) return;
+  updateLogic({silent:true});
 }
 
 // 粗略估算 token 数：中文约 1.5 字符/token，英文与数字约 4 字符/token。
@@ -444,12 +529,14 @@ let currentScene = "general";
 // 场景是否处于自动匹配状态：用户手动点过场景或选过随机示例后，就不再自动切换
 let sceneAuto = true;
 let built = false;
+let builtSnapshot = ""; // 上一次自动生成时的要素快照，用于判断用户是否手改过
+let builtNeed = "";     // 上一次自动生成时用的需求文本，需求改了但没点生成时不自动覆盖
 // 是否启用分步推理（CoT）；参考示例为可增删的多条 few-shot 列表
 let cotEnabled = true;
 let exampleItems = []; // [{input, output}]
 let exampleListEl = null;
-// 输出形态：compact 精简实用版（默认，最省 token）/ markdown Markdown 结构版 / full 完整六要素。
-// 精简与 Markdown 只留直接喂给模型的硬信息，区别仅在排版：纯文本标签 vs # 标题层级。
+// 输出形态：compact 精简版（默认，最省 token）/ markdown Markdown 结构版（## 标题 + - 列表 + 代码块）/ full 完整版（【标签】+ 预置示例 + 完整要求）。
+// 精简与 Markdown 都只留硬信息，但排版与信息量明显不同。
 let promptFormat = "compact";
 let presetExampleCount = 0; // 场景预置示例条数，精简/Markdown 版只保留用户自己加的示例
 let currentName = "";        // 当前提示词在提示词库里的名字（用于导出文件名与「存为新版本」）
@@ -596,7 +683,14 @@ function autoDetectScene(need){
   return "general";
 }
 
-function buildPrompt(){
+// 当前六要素内容的快照：判断用户是否手改过，换在线逻辑时只自动重排没改过的提示词
+function fieldSnapshot(){
+  return FIELDS.map(f=>f.key === "example"
+    ? exampleItems.map(p=>(p.input || "") + "\u0001" + (p.output || "")).join("\u0002")
+    : (els[f.key] ? els[f.key].value : "")).join("\u0003");
+}
+
+function buildPrompt(silent){
   let need = getNeed();
   if(!need){
     toast("请先写下你的需求");
@@ -609,24 +703,26 @@ function buildPrompt(){
     $("need").value = need;
     toast("需求过长，已自动截断为前 " + MAX_NEED + " 字");
   }
-  currentName = ""; // 重新生成视为一条新提示词，不再关联提示词库里的旧条目
+  if(silent !== true) currentName = ""; // 重新生成视为一条新提示词，不再关联提示词库里的旧条目
   if(sceneAuto){
     const detected = autoDetectScene(need);
     if(detected !== currentScene){ currentScene = detected; renderScenes(); }
   }
   const s = SCENES[currentScene];
-  els.role.value = sceneField(s.role, need);
+  els.role.value = sceneValue(currentScene, "role", need);
   els.task.value = "请完成以下任务：" + need;
-  els.context.value = sceneField(s.context, need);
+  els.context.value = sceneValue(currentScene, "context", need);
   els.steps.value = stepsText();
-  els.format.value = sceneField(s.format, need);
-  exampleItems = parseExampleString(sceneField(s.example, need));
+  els.format.value = sceneValue(currentScene, "format", need);
+  exampleItems = parseExampleString(sceneValue(currentScene, "example", need));
   presetExampleCount = exampleItems.length;
   renderExampleList();
-  els.constraints.value = sceneField(s.constraints, need) + activeEff();
+  els.constraints.value = sceneValue(currentScene, "constraints", need) + activeEff();
   built = true;
   updateAssembled();
-  toast("已按「" + s.label + "」场景生成结构化提示词");
+  builtSnapshot = fieldSnapshot();
+  builtNeed = need;
+  if(silent !== true) toast("已按「" + s.label + "」场景生成结构化提示词");
   return true;
 }
 
@@ -667,7 +763,7 @@ function compactBlocks(){
   if(get("role")) blocks.push({label:"角色", text:get("role")});
   blocks.push({label:"任务", text:get("task").replace(/^请完成以下任务[：:]\s*/, "")});
   const sc = SCENES[currentScene];
-  const autoCtx = sc ? sceneField(sc.context, getNeed()).trim() : "";
+  const autoCtx = sc ? sceneValue(currentScene, "context", getNeed()).trim() : "";
   if(get("context") && get("context") !== autoCtx) blocks.push({label:"背景", text:get("context")});
   if(cotEnabled && get("steps")) blocks.push({label:"步骤", text:get("steps")});
   if(get("format")) blocks.push({label:"输出格式", text:get("format")});
@@ -685,9 +781,28 @@ function assembleCompactText(){
   return compactBlocks().map(b=>b.label + "：" + b.text).join("\n\n");
 }
 
-// Markdown 结构版：借鉴 LangGPT 用 # 标题分区块，长提示词层级更清楚，模型也更易按块遵循
+// Markdown 结构版：## 标题分块、约束逐条 - 列表、示例包进代码块，和精简版的「标签：内容」明显不同，
+// 适合需要 Markdown 渲染的界面与长提示词维护（借鉴 LangGPT 的分节写法）
+function markdownBody(b){
+  let body = b.text;
+  if(b.label === "约束"){
+    body = body.split(/\n+/).map(s=>s.trim()).filter(Boolean)
+      .map(s=>/^[-*]\s+/.test(s) ? s : "- " + s).join("\n");
+  }else if(b.label === "示例"){
+    const i = body.indexOf("[示例开始]");
+    if(i >= 0){
+      const pre = body.slice(0, i).trim();
+      const ex = body.slice(i).replace(/\[示例开始\]|\[示例结束\]/g, "").trim();
+      body = (pre ? pre + "\n\n" : "") + "```text\n" + ex + "\n```";
+    }else{
+      body = "```text\n" + body + "\n```";
+    }
+  }
+  return body;
+}
+
 function assembleMarkdownText(){
-  return compactBlocks().map(b=>"# " + b.label + "\n" + b.text).join("\n\n");
+  return compactBlocks().map(b=>"## " + b.label + "\n\n" + markdownBody(b)).join("\n\n");
 }
 
 function normalizeFormat(v){
@@ -701,12 +816,23 @@ function composePrompt(){
   return assembleCompactText();
 }
 
+// 三种形态的文字说明：切换后下方提示跟着变，避免看不出当前形态有什么区别
+const FMT_DESC = {
+  compact: "当前精简版：只用「标签：内容」+ 一句高效输出要求，省略默认背景与预置示例，最省 token，适合直接粘贴。",
+  markdown: "当前 Markdown 结构版：## 标题分块 + 约束逐条 - 列表 + 示例代码块，层级清楚，适合 Markdown 界面与长提示词。",
+  full: "当前完整版：【标签】+ 场景背景与预置示例 + 完整高效输出要求，信息最全、token 最多。"
+};
+function syncFmtDesc(){
+  const el = $("fmtDesc");
+  if(el) el.textContent = FMT_DESC[promptFormat] || FMT_DESC.compact;
+}
 function syncFormatButtons(){
   const map = {compact:"btnFmtCompact", markdown:"btnFmtMd", full:"btnFmtFull"};
   Object.keys(map).forEach(k=>{
     const b = $(map[k]);
     if(b) b.classList.toggle("on", promptFormat === k);
   });
+  syncFmtDesc();
 }
 
 function setFormat(mode){
@@ -778,7 +904,7 @@ function renderTokenStat(text){
 // 与 [示例开始] / [示例结束] 边界标记
 function parseExampleBlock(body){
   const pairs = [];
-  String(body || "").replace(/\[示例(?:开始|结束)\]/g, "").split(/\n{2,}/).forEach(part=>{
+  String(body || "").replace(/```[^\n]*/g, "").replace(/\[示例(?:开始|结束)\]/g, "").split(/\n{2,}/).forEach(part=>{
     const s = part.replace(/^\s*(?:示例\s*\d+\s*\n)+/, "").trim();
     if(!s) return;
     const mIn = s.match(/输入[：:]\s*([\s\S]*?)(?:\n\s*输出[：:]|$)/);
@@ -810,6 +936,10 @@ function parseAssembled(text){
     while(c.lines.length && !c.lines[c.lines.length - 1].trim()) c.lines.pop();
     if(!c.lines.length) return;
     if(c.kind === "field"){
+      // Markdown 版约束写成 "- 条目"，回填时去掉列表前缀，避免再次生成时把 "- " 当正文
+      if(c.key === "constraints"){
+        c.lines = c.lines.map(line=>line.replace(/^\s*[-*]\s+/, ""));
+      }
       let body = c.lines.join("\n").trim();
       // 精简版任务不带「请完成以下任务：」前缀，回填时补回，切完整版口径一致
       if(c.key === "task" && body && !/^请完成以下任务/.test(body)) body = "请完成以下任务：" + body;
@@ -2058,8 +2188,7 @@ function init(){
     recordSnapshot($("assembled").value);
   };
   $("btnHistClear").onclick = clearHistory;
-  $("btnLogicUpd").onclick = updateLogic;
-  $("btnLogicReset").onclick = resetLogic;
+  $("btnLogicUpd").onclick = ()=>updateLogic();
 
   // 提示词库侧栏
   $("btnLibSave").onclick = openLibForm;
@@ -2108,6 +2237,15 @@ function init(){
     setNeedValue("帮我写一个能统计每天步数、并生成每周运动周报的功能，要能分享给朋友看。");
     buildPrompt();
   }
+
+  // 逻辑包全程联网：打开页面立即同步一次；之后网络恢复或切回标签页（间隔 5 分钟以上）自动刷新
+  autoSyncLogic();
+  if(typeof window !== "undefined" && typeof window.addEventListener === "function"){
+    window.addEventListener("online", autoSyncLogic);
+  }
+  document.addEventListener("visibilitychange", ()=>{
+    if(!document.hidden && Date.now() - logicLastTry > 300000) autoSyncLogic();
+  });
 }
 
 init();

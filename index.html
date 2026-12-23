@@ -14,7 +14,7 @@
       <span class="logo">提</span>
       <div class="brand-txt">
         <strong>提示词工坊</strong>
-        <small>写一句需求，得到可直接使用、可复用的结构化提示词 · 默认离线，可按需联网更新逻辑或接入模型试跑</small>
+        <small>写一句需求，得到可直接使用、可复用的结构化提示词 · 打开自动联网同步提示词逻辑，可按需接入模型试跑</small>
       </div>
     </div>
     <div class="top-actions">
@@ -88,16 +88,17 @@
 
       <section class="card">
         <h2><span class="step">2</span>可直接使用的提示词</h2>
-        <p class="sub">默认是精简实用版，复制即可粘贴到任意大模型；可切换 Markdown 结构版或完整六要素，也可直接改字。</p>
+        <p class="sub">默认是精简版（最省 token）；可切换 Markdown 结构版或完整版，三种形态的排版与信息量明显不同，也可直接改字。</p>
         <div class="assemble">
           <div class="elt-head"><span class="dot"></span>最终提示词（可直接编辑、复制）
             <span class="fmt-switch" id="fmtSwitch" role="group" aria-label="提示词输出形态">
-              <button type="button" class="on" id="btnFmtCompact">精简</button>
-              <button type="button" id="btnFmtMd">Markdown</button>
-              <button type="button" id="btnFmtFull">完整六要素</button>
+              <button type="button" class="on" id="btnFmtCompact" title="标签：内容，只留硬信息，最省 token">精简</button>
+              <button type="button" id="btnFmtMd" title="## 标题分块 + 约束 - 列表 + 示例代码块">Markdown 结构</button>
+              <button type="button" id="btnFmtFull" title="【标签】+ 场景背景与预置示例 + 完整高效输出要求">完整版</button>
             </span>
           </div>
           <textarea id="assembled" spellcheck="false"></textarea>
+          <p class="hint" id="fmtDesc" style="margin:8px 0 0"></p>
           <div class="row" style="margin-top:10px">
             <button class="btn primary" id="btnCopy">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -177,9 +178,8 @@
           <div id="secChecks"></div>
         </div>
         <div class="row" id="logicRow" style="margin-top:12px">
-          <span class="hint">提示词逻辑：<b id="logicStat">内置 v1</b></span>
-          <button type="button" class="btn sm" id="btnLogicUpd" title="从 GitHub 拉取最新的 prompt-logic.json（高效输出要求、示例隔离说明）">联网更新</button>
-          <button type="button" class="btn sm" id="btnLogicReset" hidden title="丢弃在线逻辑，回到页面内置版本">恢复内置</button>
+          <span class="hint">提示词逻辑：<b id="logicStat">联网同步中…</b></span>
+          <button type="button" class="btn sm" id="btnLogicUpd" title="立即从 GitHub 拉取最新 prompt-logic.json（场景模板、高效输出要求、示例隔离说明）；页面打开与切回时会自动同步">立即同步</button>
         </div>
       </section>
     </div>
@@ -188,13 +188,13 @@
       <summary>使用说明与提示</summary>
       <div class="help-body">
         <p><b>生成</b>：第 1 步写一句需求并选场景（不选会按关键词自动判断），点「生成结构化提示词」或按 <code>Ctrl / ⌘ + Enter</code>。</p>
-        <p><b>微调</b>：第 2 步可直接改最终提示词，改动会回填各要素；展开「调整要素」可逐项改角色、任务、背景、执行步骤、输出格式、示例与约束，并开关执行步骤。三种形态：精简（默认，最省 token）/ Markdown 结构（<code># 角色</code>、<code># 任务</code>…，长提示词层级更清楚）/ 完整形态（带模板标签、预置示例与高效输出要求）。</p>
+        <p><b>微调</b>：第 2 步可直接改最终提示词，改动会回填各要素；展开「调整要素」可逐项改角色、任务、背景、执行步骤、输出格式、示例与约束，并开关执行步骤。三种形态：精简（默认，<code>标签：内容</code>，最省 token）/ Markdown 结构（<code>## 标题</code> 分块、约束 <code>- 列表</code>、示例代码块）/ 完整版（<code>【标签】</code>、场景背景与预置示例、完整高效输出要求）。切换后下方会显示当前形态说明。</p>
         <p><b>复用</b>：在提示词里写 <code>{{变量名}}</code>（如 <code>{{原文}}</code>）会自动出现取值框，复制时替换成所填内容；左侧「提示词库」可把当前提示词命名保存，同名再存追加新版本（最多 10 版），支持搜索、载入、删除与查看旧版。</p>
         <p><b>带走</b>：「导出 .md」下载当前提示词（YAML 元信息头记录名称、场景、形态、变量）；「导出备份 / 导入文件」用于备份或迁移提示词库与版本历史（JSON 合并去重），也可直接导入 <code>.md</code> / <code>.txt</code> 提示词文件。</p>
         <p><b>自检</b>：下方检查注入防护、防泄露、事实与不确定性、隐私脱敏四类风险，缺失项可点「一键补上」把对应约束追加进提示词；同时检查互相矛盾的指令（如格式要分点、约束又禁止列表），只提示、需手动统一口径。</p>
         <p><b>试运行（可选）</b>：点「试运行」可把当前提示词发到真实模型看效果。推荐先运行 <code>python server.py</code> 并设置 <code>PW_API_KEY</code>，再用 <code>http://127.0.0.1:8000</code> 打开页面，接口选「本地代理」即可，密钥留在服务端；也可选 DeepSeek / OpenAI / 自定义 OpenAI 兼容接口，直接填 Base URL、模型与 API Key。</p>
-        <p><b>联网更新（可选）</b>：自检区下方显示当前提示词逻辑版本，点「联网更新」会从 GitHub 仓库拉取 <code>prompt-logic.json</code>（高效输出要求、示例隔离说明），校验后存本机缓存并立即按新逻辑重排提示词，失败则继续用当前逻辑；点「恢复内置」可还原。平时不联网，只在你点按钮时才请求。</p>
-        <p><b>隐私</b>：除主动点「联网更新」或「发送试跑」外，全部在浏览器本地完成，不联网；草稿、提示词库与版本历史只保存在本机浏览器。直接对接接口时 API Key 只存本机 localStorage，不会写进草稿、导出文件或备份；请求仅在你点「发送试跑」时发出。右上角可切换深色主题。</p>
+        <p><b>提示词逻辑全程联网</b>：逻辑包 <code>prompt-logic.json</code>（12 个场景模板、高效输出要求、示例隔离说明）托管在 GitHub。打开页面立即自动拉取最新版；网络恢复或切回标签页（间隔 5 分钟以上）也会自动刷新；校验后写入本机缓存并立即生效（自动生成的提示词会按新模板重排，手改过的保留）。拉取失败时自动回退上次缓存或内置模板，状态显示在自检区下方；也可点「立即同步」手动刷新。参考示例：Anthropic / OpenAI 提示词指南、LangGPT、Prompt Optimizer、Langfuse、promptfoo。</p>
+        <p><b>隐私</b>：自动联网只请求 <code>prompt-logic.json</code>，不上传需求、草稿或密钥；除此之外不联网（试运行只在你点「发送试跑」时发出）。草稿、提示词库与版本历史只保存在本机浏览器；直接对接接口时 API Key 只存本机 localStorage，不会写进草稿、导出文件或备份；请求仅在你点「发送试跑」时发出。右上角可切换深色主题。</p>
       </div>
     </details>
 
