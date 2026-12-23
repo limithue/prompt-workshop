@@ -14,7 +14,7 @@
       <span class="logo">提</span>
       <div class="brand-txt">
         <strong>提示词工坊</strong>
-        <small>写一句需求，得到可直接使用、可复用的结构化提示词 · 本地运行，不联网</small>
+        <small>写一句需求，得到可直接使用、可复用的结构化提示词 · 默认离线，可按需接入模型试跑</small>
       </div>
     </div>
     <div class="top-actions">
@@ -105,7 +105,47 @@
             </button>
             <button type="button" class="btn" id="btnSaveVer" title="把当前提示词存入版本历史，便于回退与对比">存版本</button>
             <button type="button" class="btn" id="btnExport" title="下载为带元信息头的 Markdown 文件，可再导入或给其他工具用">导出 .md</button>
+            <button type="button" class="btn" id="btnRun" title="调用真实模型试跑当前提示词，检查回答是否合用">试运行</button>
             <span class="hint" id="tokenStat" style="margin-left:auto">约 0 tokens</span>
+          </div>
+          <div class="run-panel" id="runPanel" hidden>
+            <div class="run-head">
+              <span class="run-title">试运行</span>
+              <span class="run-hint">发送当前提示词（模板变量已替换）到真实模型，看回答是否合用</span>
+            </div>
+            <div class="run-cfg">
+              <label class="run-field"><span>接口</span>
+                <select id="apiPreset">
+                  <option value="local">本地代理（server.py）</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="custom">自定义（OpenAI 兼容）</option>
+                </select>
+              </label>
+              <label class="run-field"><span>模型</span>
+                <input type="text" id="apiModel" placeholder="deepseek-chat" autocomplete="off" spellcheck="false">
+              </label>
+              <label class="run-field run-wide"><span>Base URL</span>
+                <input type="url" id="apiBase" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false">
+              </label>
+              <label class="run-field run-wide"><span>API Key / 代理令牌</span>
+                <input type="password" id="apiKey" placeholder="只保存在本机浏览器" autocomplete="new-password" spellcheck="false">
+              </label>
+              <label class="run-field run-num"><span>温度</span>
+                <input type="number" id="apiTemp" min="0" max="2" step="0.1" value="0.7">
+              </label>
+              <label class="run-field run-num"><span>最大 tokens</span>
+                <input type="number" id="apiMax" min="1" max="4096" step="1" value="1024">
+              </label>
+            </div>
+            <p class="run-hint" id="apiHint" style="margin:8px 0 0"></p>
+            <div class="run-actions">
+              <button type="button" class="btn primary" id="btnRunSend">发送试跑</button>
+              <button type="button" class="btn" id="btnRunCopy" hidden>复制回答</button>
+              <button type="button" class="btn" id="btnRunClearKey" title="从本机浏览器清除已保存的密钥 / 令牌">清除密钥</button>
+              <span class="run-meta" id="runMeta"></span>
+            </div>
+            <pre class="run-out" id="runOut" hidden></pre>
           </div>
           <div class="vars" id="varBox" style="display:none">
             <div class="vars-head">模板变量<span class="vars-tip">复制时用下面的取值替换提示词里的 {{变量}}，占位符本身保留不动</span></div>
@@ -147,7 +187,8 @@
         <p><b>复用</b>：在提示词里写 <code>{{变量名}}</code>（如 <code>{{原文}}</code>）会自动出现取值框，复制时替换成所填内容；左侧「提示词库」可把当前提示词命名保存，同名再存追加新版本（最多 10 版），支持搜索、载入、删除与查看旧版。</p>
         <p><b>带走</b>：「导出 .md」下载当前提示词（YAML 元信息头记录名称、场景、形态、变量）；「导出备份 / 导入文件」用于备份或迁移提示词库与版本历史（JSON 合并去重），也可直接导入 <code>.md</code> / <code>.txt</code> 提示词文件。</p>
         <p><b>自检</b>：下方检查注入防护、防泄露、事实与不确定性、隐私脱敏四类风险，缺失项可点「一键补上」把对应约束追加进提示词。</p>
-        <p><b>隐私</b>：全部在浏览器本地运行，不联网、不调用模型；需求、草稿、提示词库与版本历史只保存在本机浏览器，清空浏览器数据即清除。右上角可切换深色主题。</p>
+        <p><b>试运行（可选）</b>：点「试运行」可把当前提示词发到真实模型看效果。推荐先运行 <code>python server.py</code> 并设置 <code>PW_API_KEY</code>，再用 <code>http://127.0.0.1:8000</code> 打开页面，接口选「本地代理」即可，密钥留在服务端；也可选 DeepSeek / OpenAI / 自定义 OpenAI 兼容接口，直接填 Base URL、模型与 API Key。</p>
+        <p><b>隐私</b>：不试运行时全部在浏览器本地完成，不联网；草稿、提示词库与版本历史只保存在本机浏览器。直接对接接口时 API Key 只存本机 localStorage，不会写进草稿、导出文件或备份；请求仅在你点「发送试跑」时发出。右上角可切换深色主题。</p>
       </div>
     </details>
 

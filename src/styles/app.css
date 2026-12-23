@@ -165,6 +165,25 @@
     font-size:11.5px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
   .fmt-switch button.on{background:var(--brand);color:#fff}
 
+  /* 试运行 */
+  .run-panel{margin-top:10px;border:1px solid var(--brand-line);border-radius:12px;background:var(--card-2);padding:12px 13px}
+  .run-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+  .run-title{font-size:12.5px;font-weight:700;color:var(--brand-ink)}
+  .run-hint{font-size:11px;color:var(--muted);line-height:1.6}
+  .run-cfg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+  .run-field{display:flex;flex-direction:column;gap:3px;font-size:11px;font-weight:600;color:var(--ink-3);min-width:0}
+  .run-field input,.run-field select{padding:7px 9px;font-size:12px;border-radius:8px;background:var(--card);font-weight:400}
+  .run-field.run-wide{grid-column:1/-1}
+  .run-field input:disabled{opacity:.65;cursor:not-allowed}
+  .run-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .run-actions .btn{padding:7px 13px;font-size:12.5px}
+  .run-actions .btn.primary.stop{background:var(--card);color:var(--danger);border-color:var(--danger);box-shadow:none}
+  .run-meta{margin-left:auto;font-size:11px;color:var(--muted)}
+  .run-out{margin:10px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card);
+    font-family:inherit;font-size:12.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word;color:var(--ink-2);
+    max-height:340px;overflow:auto}
+  .run-out.err{color:var(--danger);border-color:var(--line-strong)}
+
   /* 模板变量 */
   .vars{margin-top:10px;border:1px solid var(--brand-line);border-radius:11px;background:var(--brand-soft);padding:10px 12px}
   .vars-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:700;color:var(--brand-ink);margin-bottom:8px}
@@ -278,6 +297,9 @@
     .hist-tip{display:none}
     .fmt-switch{margin-left:0}
     .row .hint{margin-left:0!important}
+    .run-cfg{grid-template-columns:1fr}
+    .run-field.run-wide{grid-column:auto}
+    .run-meta{margin-left:0}
   }
   @media(prefers-reduced-motion:reduce){
     *{transition:none!important;scroll-behavior:auto!important}

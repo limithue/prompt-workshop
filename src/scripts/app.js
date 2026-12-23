@@ -1446,6 +1446,291 @@ function initTheme(){
   applyTheme(t);
 }
 
+// ---------- 试运行：按需接入 OpenAI 兼容接口 ----------
+// 不配置也能正常生成、复制提示词；只有点「发送试跑」才会发一次请求。
+// 直接对接接口时 Key 只存本机 localStorage，不写入草稿、导出与备份；
+// 由 server.py 托管时令牌由服务端注入页面，上游密钥只留在服务端环境变量。
+const API_CFG_KEY = "prompt_workshop_api_v1";
+const API_PRESETS = {
+  local:    {base:"",                             model:"",              needKey:false},
+  deepseek: {base:"https://api.deepseek.com/v1",  model:"deepseek-chat", needKey:true},
+  openai:   {base:"https://api.openai.com/v1",    model:"gpt-4o-mini",   needKey:true},
+  custom:   {base:"",                             model:"",              needKey:false}
+};
+let apiCfg = {preset:"local", base:"", model:"", key:"", proxyToken:"", temperature:0.7, maxTokens:1024};
+let runAbort = null;
+let runTimedOut = false;
+let runAnswer = "";
+
+function pageToken(){
+  try{
+    const m = document.querySelector && document.querySelector('meta[name="pw-token"]');
+    return m ? String(m.getAttribute("content") || "").trim() : "";
+  }catch(e){ return ""; }
+}
+// server.py 托管页面时优先同源 /v1；file:// 打开时默认连本机 8000 端口
+function localProxyAddr(){
+  try{
+    if(pageToken() && /^https?:$/.test(location.protocol)) return location.origin + "/v1";
+  }catch(e){ /* 忽略 */ }
+  return "http://127.0.0.1:8000/v1";
+}
+function isLocalProxyBase(base){
+  if(!pageToken()) return false;
+  try{
+    const u = new URL(base), loc = new URL(location.href);
+    return u.protocol === loc.protocol && u.port === loc.port &&
+      ["127.0.0.1", "localhost", "::1", "[::1]"].includes(u.hostname);
+  }catch(e){ return false; }
+}
+function clampNum(v, min, max, fallback){
+  const n = Number(v);
+  if(!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+function persistApiCfg(){
+  try{ localStorage.setItem(API_CFG_KEY, JSON.stringify(apiCfg)); }catch(e){ /* 隐私模式等写入失败时静默降级 */ }
+}
+function loadApiCfg(){
+  try{
+    const d = JSON.parse(localStorage.getItem(API_CFG_KEY) || "null");
+    if(d && typeof d === "object"){
+      apiCfg.preset = API_PRESETS[d.preset] ? d.preset : "local";
+      apiCfg.base = typeof d.base === "string" ? d.base : "";
+      apiCfg.model = typeof d.model === "string" ? d.model : "";
+      apiCfg.key = typeof d.key === "string" ? d.key : "";
+      apiCfg.proxyToken = typeof d.proxyToken === "string" ? d.proxyToken : "";
+      apiCfg.temperature = clampNum(d.temperature, 0, 2, 0.7);
+      apiCfg.maxTokens = Math.round(clampNum(d.maxTokens, 1, 4096, 1024));
+    }
+  }catch(e){ /* 配置损坏时用默认值 */ }
+  // 由 server.py 托管时优先当前页面的同源 /v1，避免旧配置里别的端口导致令牌对不上
+  if(apiCfg.preset === "local" && (pageToken() || !apiCfg.base)) apiCfg.base = localProxyAddr();
+  if(apiCfg.preset !== "local" && !apiCfg.base){
+    apiCfg.base = API_PRESETS[apiCfg.preset].base || "";
+    apiCfg.model = apiCfg.model || API_PRESETS[apiCfg.preset].model || "";
+  }
+}
+function readApiUi(){
+  if(!$("apiPreset")) return;
+  apiCfg.preset = API_PRESETS[$("apiPreset").value] ? $("apiPreset").value : "local";
+  apiCfg.base = $("apiBase").value.trim();
+  apiCfg.model = $("apiModel").value.trim();
+  apiCfg.temperature = clampNum($("apiTemp").value, 0, 2, 0.7);
+  apiCfg.maxTokens = Math.round(clampNum($("apiMax").value, 1, 4096, 1024));
+  if(apiCfg.preset === "local") apiCfg.proxyToken = $("apiKey").value.trim();
+  else apiCfg.key = $("apiKey").value.trim();
+}
+function syncApiUi(){
+  if(!$("apiPreset")) return;
+  const p = apiCfg.preset;
+  $("apiPreset").value = p;
+  $("apiBase").value = apiCfg.base || "";
+  $("apiModel").value = apiCfg.model || "";
+  $("apiTemp").value = apiCfg.temperature;
+  $("apiMax").value = apiCfg.maxTokens;
+  const keyEl = $("apiKey"), hint = $("apiHint"), clearBtn = $("btnRunClearKey");
+  keyEl.disabled = false;
+  if(p === "local"){
+    const hasToken = !!pageToken();
+    keyEl.value = hasToken ? "" : (apiCfg.proxyToken || "");
+    keyEl.placeholder = hasToken ? "由 server.py 自动注入，无需填写" : "粘贴 server.py 启动日志里的代理令牌";
+    keyEl.disabled = hasToken;
+    if(hint) hint.textContent = hasToken
+      ? "当前页面由本地代理托管：令牌自动带上，上游密钥只留在服务端环境变量；模型留空使用服务端 PW_MODEL。"
+      : "先在终端运行 python server.py（设置 PW_API_KEY），再把启动日志里的「代理令牌」填到上面；Base URL 默认 http://127.0.0.1:8000/v1。";
+    if(clearBtn) clearBtn.hidden = hasToken;
+  }else{
+    keyEl.value = apiCfg.key || "";
+    keyEl.placeholder = p === "custom" ? "可留空（本地模型或免鉴权接口）" : "sk-…（只保存在本机浏览器）";
+    if(hint) hint.textContent = p === "custom"
+      ? "任意 OpenAI 兼容接口：请求发到 Base URL + /chat/completions；本地模型可留空 Key。"
+      : "请求直接从浏览器发往接口，Key 只存在本机浏览器；如被 CORS 拦截，请改用「本地代理」。";
+    if(clearBtn) clearBtn.hidden = false;
+  }
+  $("apiModel").placeholder = p === "local" ? "留空使用服务端 PW_MODEL" : "deepseek-chat";
+}
+function applyApiPreset(name){
+  const next = API_PRESETS[name] ? name : "local";
+  const prev = apiCfg.preset;
+  apiCfg.preset = next;
+  if(next === "local"){
+    apiCfg.base = localProxyAddr();
+    apiCfg.model = "";
+  }else if(next === "custom"){
+    if(/api\.deepseek\.com|api\.openai\.com/.test(apiCfg.base || "")) apiCfg.base = "";
+    apiCfg.model = "";
+    if(prev !== "custom") apiCfg.key = ""; // 换服务商不沿用旧 Key，避免把 A 的 Key 发给 B
+  }else{
+    apiCfg.base = API_PRESETS[next].base;
+    apiCfg.model = API_PRESETS[next].model;
+    if(prev !== next) apiCfg.key = "";
+  }
+  persistApiCfg();
+  syncApiUi();
+}
+function normalizeApiBase(raw){
+  let s = String(raw || "").trim();
+  if(!s) throw new Error("请先填写 Base URL");
+  if(!/^https?:\/\//i.test(s)) s = "https://" + s;
+  s = s.replace(/\/+$/, "").replace(/\/chat\/completions$/i, "");
+  try{
+    if(!new URL(s).hostname) throw new Error("bad");
+  }catch(e){ throw new Error("Base URL 格式不正确"); }
+  return s;
+}
+function buildApiRequest(text){
+  const local = apiCfg.preset === "local";
+  const base = normalizeApiBase(apiCfg.base || (local ? localProxyAddr() : ""));
+  const model = (apiCfg.model || "").trim();
+  if(!local && !model) throw new Error("请填写模型名");
+  let key = "";
+  if(local){
+    key = (isLocalProxyBase(base) && pageToken()) ? pageToken() : (apiCfg.proxyToken || "").trim();
+    if(!key) throw new Error("本地代理需要令牌：请粘贴 server.py 启动日志里的代理令牌，或直接用 http://127.0.0.1:8000 打开页面");
+  }else{
+    key = (apiCfg.key || "").trim();
+    const preset = API_PRESETS[apiCfg.preset];
+    if(!key && preset && preset.needKey) throw new Error("请填写 API Key");
+  }
+  const payload = {
+    messages: [{role:"user", content:text}],
+    temperature: clampNum(apiCfg.temperature, 0, 2, 0.7),
+    max_tokens: Math.round(clampNum(apiCfg.maxTokens, 1, 4096, 1024))
+  };
+  if(model) payload.model = model;
+  const headers = {"Content-Type": "application/json"};
+  if(key) headers.Authorization = "Bearer " + key;
+  return {local, endpoint: base + "/chat/completions", headers, payload};
+}
+function extractApiError(data, rawText, status, local){
+  let detail = "";
+  if(data && data.error) detail = typeof data.error === "string" ? data.error : (data.error.message || "");
+  if(!detail && data && typeof data.message === "string") detail = data.message;
+  if(!detail && rawText) detail = rawText.replace(/\s+/g, " ").slice(0, 180);
+  detail = String(detail || "").trim();
+  if(apiCfg.key) detail = detail.split(apiCfg.key).join("sk-***");
+  if(status === 401 && data && data.error && data.error.code === "LOCAL_TOKEN")
+    return "代理令牌无效（401）：请核对 server.py 启动日志里的代理令牌，或直接用 http://127.0.0.1:8000 打开页面。";
+  if(status === 401) return "鉴权失败（401）：API Key" + (local ? " / 代理令牌" : "") + "无效。";
+  if(status === 402) return "账户余额不足（402）。";
+  if(status === 404) return "接口地址不存在（404），请检查 Base URL（通常以 /v1 结尾）。";
+  if(status === 429) return "请求过于频繁或额度受限（429），请稍后再试。";
+  if(status >= 500) return "上游服务暂时不可用（" + status + "）" + (detail ? "：" + detail : "");
+  return "请求失败（" + status + "）" + (detail ? "：" + detail : "");
+}
+function extractApiAnswer(data){
+  const c = data && data.choices && data.choices[0];
+  if(!c) return "";
+  let content = c.message && c.message.content !== undefined ? c.message.content : c.text;
+  if(Array.isArray(content)){
+    content = content.map(p=>{
+      if(typeof p === "string") return p;
+      return p && (typeof p.text === "string" ? p.text : (typeof p.content === "string" ? p.content : ""));
+    }).join("");
+  }
+  return typeof content === "string" ? content.trim() : "";
+}
+async function runPrompt(){
+  if(runAbort){ runAbort.abort(); return; } // 请求进行中，再点一次即停止
+  const raw = $("assembled").value;
+  if(!raw.trim()){ toast("还没有可试跑的提示词"); return; }
+  readApiUi();
+  persistApiCfg();
+  const text = fillPromptVars(raw).trim();
+  let req;
+  try{ req = buildApiRequest(text); }
+  catch(err){ toast(err.message); return; }
+  if(promptVarNames(text).length) toast("还有未填的模板变量，已按占位符原样发送");
+  const out = $("runOut"), meta = $("runMeta"), btn = $("btnRunSend"), copyBtn = $("btnRunCopy");
+  const myAbort = new AbortController();
+  runAbort = myAbort;
+  runTimedOut = false;
+  runAnswer = "";
+  const started = Date.now();
+  btn.textContent = "停止";
+  btn.classList.add("stop");
+  copyBtn.hidden = true;
+  meta.textContent = "";
+  out.hidden = false;
+  out.classList.remove("err");
+  out.textContent = "正在请求" + (req.local ? "本地代理" : "接口") + "…";
+  const timer = setTimeout(()=>{ runTimedOut = true; myAbort.abort(); }, 120000);
+  try{
+    const resp = await fetch(req.endpoint, {
+      method:"POST", headers:req.headers, body:JSON.stringify(req.payload), signal:myAbort.signal
+    });
+    const rawText = await resp.text();
+    let data = null;
+    try{ data = JSON.parse(rawText); }catch(e){ /* 非 JSON 响应在下方统一报错 */ }
+    if(!resp.ok) throw new Error(extractApiError(data, rawText, resp.status, req.local));
+    if(!data) throw new Error("接口返回的不是 JSON，无法解析回答");
+    const answer = extractApiAnswer(data);
+    if(!answer) throw new Error("接口返回里没有找到回答内容（choices[0].message.content 为空）");
+    runAnswer = answer;
+    out.textContent = answer;
+    const secs = ((Date.now() - started) / 1000).toFixed(1);
+    const usage = data.usage || {};
+    const parts = [];
+    if(data.model) parts.push(String(data.model));
+    parts.push(secs + "s");
+    if(usage.prompt_tokens != null || usage.completion_tokens != null){
+      parts.push("tokens " + (usage.prompt_tokens != null ? usage.prompt_tokens : "?") +
+        " → " + (usage.completion_tokens != null ? usage.completion_tokens : "?"));
+    }
+    meta.textContent = parts.join(" · ");
+    copyBtn.hidden = false;
+  }catch(err){
+    out.classList.add("err");
+    if(runTimedOut){
+      out.textContent = "请求超时（120 秒），可调小「最大 tokens」或稍后再试。";
+    }else if(err && err.name === "AbortError"){
+      out.textContent = "已停止本次请求。";
+    }else if(err && err.name === "TypeError"){
+      out.textContent = req.local
+        ? "连不上本地代理：请确认已运行 python server.py，且 Base URL 与端口一致（默认 http://127.0.0.1:8000/v1）。"
+        : "网络请求失败：接口不可达，或被浏览器跨域（CORS）拦截。可改用「本地代理」模式（python server.py）。";
+      meta.textContent = "请求失败";
+    }else{
+      out.textContent = (err && err.message) ? err.message : "请求失败";
+      meta.textContent = "请求失败";
+    }
+  }finally{
+    clearTimeout(timer);
+    if(runAbort === myAbort) runAbort = null;
+    btn.textContent = "发送试跑";
+    btn.classList.remove("stop");
+  }
+}
+async function copyRunAnswer(){
+  if(!runAnswer){ toast("还没有可复制的回答"); return; }
+  try{
+    await navigator.clipboard.writeText(runAnswer);
+  }catch(e){
+    const ta = document.createElement("textarea");
+    ta.value = runAnswer;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+  }
+  toast("回答已复制到剪贴板");
+}
+function clearApiKey(){
+  if(apiCfg.preset === "local"){
+    if(!apiCfg.proxyToken){ toast("本机没有保存的代理令牌"); return; }
+    apiCfg.proxyToken = "";
+  }else{
+    if(!apiCfg.key){ toast("本机没有保存的 API Key"); return; }
+    apiCfg.key = "";
+  }
+  persistApiCfg();
+  syncApiUi();
+  toast("已从本机浏览器清除密钥");
+}
+
 async function copyText(){
   const raw = $("assembled").value;
   if(!raw){ toast("还没有可复制的提示词"); return; }
@@ -1470,6 +1755,7 @@ async function copyText(){
 
 function init(){
   initTheme();
+  loadApiCfg();
   loadLib();
   loadHistory();
   renderHistory();
@@ -1477,6 +1763,7 @@ function init(){
   renderFields();
   renderLib();
   syncFormatButtons();
+  syncApiUi();
 
   $("btnBuild").onclick = buildPrompt;
   // 快捷键：需求框里写完后 Ctrl/⌘ + Enter 直接生成；Esc 收起抽屉与命名表单
@@ -1493,6 +1780,26 @@ function init(){
   $("btnFmtFull").onclick = ()=>setFormat("full");
   $("btnCopy").onclick = copyText;
   $("btnExport").onclick = exportCurrent;
+  $("btnRun").onclick = ()=>{
+    const panel = $("runPanel");
+    if(!panel) return;
+    panel.hidden = !panel.hidden;
+    if(!panel.hidden){
+      syncApiUi();
+      if(panel.scrollIntoView) panel.scrollIntoView({block:"nearest"});
+    }
+  };
+  $("apiPreset").onchange = e=>applyApiPreset(e.target.value);
+  ["apiBase","apiModel","apiKey"].forEach(id=>{
+    $(id).addEventListener("input", ()=>{ readApiUi(); persistApiCfg(); });
+  });
+  ["apiTemp","apiMax"].forEach(id=>{
+    $(id).addEventListener("input", ()=>{ readApiUi(); persistApiCfg(); });
+    $(id).addEventListener("change", ()=>{ readApiUi(); persistApiCfg(); syncApiUi(); });
+  });
+  $("btnRunSend").onclick = runPrompt;
+  $("btnRunCopy").onclick = copyRunAnswer;
+  $("btnRunClearKey").onclick = clearApiKey;
   $("btnSaveVer").onclick = ()=>{
     if(!built){ toast("请先生成提示词"); return; }
     recordSnapshot($("assembled").value);

@@ -4,8 +4,8 @@
 
 解决两个问题：
 1) 页面用 file:// 直接打开时，部分浏览器会限制 fetch 跨域；由本服务托管页面可避免。
-2) 真实 API 模式的密钥原本存在浏览器 localStorage，任何人打开开发者工具都能看到；
-   改成本服务持有密钥，前端只填一个本地地址即可，密钥不再下发到浏览器。
+2) 在页面「试运行」里直接对接上游接口时，API Key 只能存在浏览器 localStorage；
+   改成本服务持有密钥，前端只带本机代理令牌，密钥不下发到浏览器。
 
 用法：
     设置环境变量后启动
@@ -16,9 +16,9 @@
             PW_API_KEY="sk-xxxx" python server.py
 
     浏览器打开 http://127.0.0.1:8000
-    右上角「设置」中：Base URL 填 http://127.0.0.1:8000/v1，API Key 留空即可
+    第 2 步点「试运行」：接口选「本地代理」，Base URL 默认已是同源 /v1，Key 无需填写
     （页面由本服务托管时，代理令牌会自动注入页面；双击 index.html 直接打开时，
-      请把启动日志里打印的令牌粘到 API Key）。
+      请把启动日志里打印的令牌粘到「API Key / 代理令牌」输入框）。
 
     代理有令牌鉴权：没有令牌的请求一律 401，避免任意网页或局域网设备
     借用本机的上游密钥刷额度。
@@ -447,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(400, {
                 "error": {
                     "message": "服务端未配置 PW_API_KEY，无法转发真实请求。"
-                               "请在启动前设置环境变量，或前端切回演示模式。"
+                               "请在启动前设置环境变量，或改用页面「试运行」里的其他接口。"
                 }
             })
             return
@@ -566,10 +566,10 @@ def main() -> None:
     print("  页面地址 : http://%s:%d" % (HOST, PORT))
     print("  上游接口 : %s" % UPSTREAM)
     print("  默认模型 : %s" % DEFAULT_MODEL)
-    print("  密钥状态 : %s" % ("已配置" if API_KEY else "未配置（仅演示模式可用）"))
+    print("  密钥状态 : %s" % ("已配置" if API_KEY else "未配置（页面仍可离线使用，代理无法转发）"))
     print("  代理令牌 : %s" % TOKEN)
     print("             （由本服务托管的页面会自动带上，无需手工填写；")
-    print("               双击 index.html 打开时把它填进设置里的 API Key）")
+    print("               双击 index.html 打开时把它填进「试运行」的 API Key 输入框）")
     if HOST not in ("127.0.0.1", "localhost"):
         print("  注意：当前监听 %s，局域网内其他设备可访问本服务（仍需令牌）" % HOST)
 
