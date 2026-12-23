@@ -23,7 +23,7 @@
     代理有令牌鉴权：没有令牌的请求一律 401，避免任意网页或局域网设备
     借用本机的上游密钥刷额度。
 
-环境变量：
+环境变量（也可写进项目根目录的 .env，已在 .gitignore 中；同名环境变量优先）：
     PW_API_KEY   上游真实密钥（必需，仅在服务端使用，不会返回给前端）
     PW_UPSTREAM  上游 Base URL，默认 https://api.deepseek.com/v1
     PW_MODEL     默认模型名，请求未带 model 时使用，默认 deepseek-chat
@@ -52,6 +52,29 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
+
+
+def _load_dotenv(path: Path) -> None:
+    """读取项目根目录 .env 里的 KEY=VALUE（已 gitignore），不覆盖已有环境变量。"""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        k, v = line.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+            v = v[1:-1]
+        if k and k not in os.environ:
+            os.environ[k] = v
+
+
+_load_dotenv(ROOT / ".env")
 UPSTREAM = os.environ.get("PW_UPSTREAM", "https://api.deepseek.com/v1").rstrip("/")
 API_KEY = os.environ.get("PW_API_KEY", "").strip()
 DEFAULT_MODEL = os.environ.get("PW_MODEL", "deepseek-chat").strip()

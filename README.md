@@ -38,6 +38,7 @@
   $env:PW_API_KEY="sk-xxxx"   # Linux / macOS: PW_API_KEY=sk-xxxx python server.py
   python server.py
   ```
+  也可以把 `PW_API_KEY=sk-xxxx`（需要多模型再加 `PW_MODELS=deepseek-chat,deepseek-v4-pro`）写进项目根目录的 `.env`（已在 `.gitignore` 中，不会提交），之后直接 `python server.py` 即可；同名环境变量优先于 `.env`。
   浏览器打开 `http://127.0.0.1:8000`，点「试运行」→ 接口选「本地代理」，令牌自动带上、Key 留空；模型留空使用 `PW_MODEL`（默认 `deepseek-chat`），需要其他模型用 `PW_MODELS` 白名单扩充。
 - **直连 OpenAI 兼容接口**：面板选 DeepSeek / OpenAI / 自定义，填 Base URL、模型与 API Key；浏览器直连若被 CORS 拦截，页面会提示改用本地代理。
 - 输入框支持 `Base URL` 填到 `/v1` 即可（误填到 `/chat/completions` 会自动归一化）；「最大 tokens」上限 4096。
@@ -46,7 +47,7 @@
 
 网页版本身不需要 Python，以下脚本均为可选项，只用标准库，无需 pip 安装。
 
-- `server.py`：本地静态服务器 + OpenAI 兼容代理。`python server.py` 后访问 `http://127.0.0.1:8000` 即可打开页面；代理接口保留 `/v1/chat/completions` 转发（只接受 JSON、令牌鉴权、Host / Origin 校验、字段与模型白名单，密钥只从环境变量读取）。
+- `server.py`：本地静态服务器 + OpenAI 兼容代理。`python server.py` 后访问 `http://127.0.0.1:8000` 即可打开页面；代理接口保留 `/v1/chat/completions` 转发（只接受 JSON、令牌鉴权、Host / Origin 校验、字段与模型白名单，密钥只从环境变量或 `.env` 读取）。
 - `prompt_lab.py`：命令行版提示词生成器，与网页端共用同一套场景库，支持 `--dry` 预览、`--out` 导出报告。
 
 ## 文件结构
