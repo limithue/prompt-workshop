@@ -151,7 +151,7 @@
             <div class="vars-head">模板变量<span class="vars-tip">复制时用下面的取值替换提示词里的 {{变量}}，占位符本身保留不动</span></div>
             <div class="vars-list" id="varList"></div>
           </div>
-          <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回六要素；三种形态只是排版不同，精简与 Markdown 版只留任务、格式、约束等硬信息。想做成可复用模板，在提示词里写 {{变量名}} 即可。</p>
+          <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回各要素；精简与 Markdown 版只留任务、步骤、格式、约束等硬信息，场景默认背景与预置示例不重复带出，高效输出要求也只留一句话。想做成可复用模板，在提示词里写 {{变量名}} 即可。</p>
           <details class="history" id="histBox">
             <summary>版本历史<span class="hist-count" id="histCount">0</span><span class="hist-tip">复制或点「存版本」时自动记一版，可看差异、可恢复</span></summary>
             <div class="hist-list" id="histList"></div>
@@ -160,14 +160,14 @@
           </details>
         </div>
         <details class="adv-fields" id="advFields">
-          <summary>调整六要素（可选）：角色 / 任务 / 背景 / 输出格式 / 参考示例 / 约束条件</summary>
+          <summary>调整要素（可选）：角色 / 任务 / 背景 / 执行步骤 / 输出格式 / 参考示例 / 约束条件</summary>
           <div class="elt" id="eltList"></div>
           <div class="cot-row">
             <label class="cot-toggle" for="cotToggle">
               <input type="checkbox" id="cotToggle" checked>
-              <span class="cot-txt">启用分步推理（Chain-of-Thought）：先列出关键推理步骤与依据，再给出最终结论</span>
+              <span class="cot-txt">写入执行步骤：先按顺序列出怎么做，再按输出格式交付成品</span>
             </label>
-            <span class="hint">开启后提示词写明内部思考顺序：先在内部理清思路再作答，思考过程不写进回答；只要成稿、不需要先规划的场景可关闭。</span>
+            <span class="hint">开启后提示词带一段【执行步骤】（取自场景模板，可自行改写）：模型按 1) 2) 3) 的顺序作业，产出更容易逐条核对。简单任务只要结果时关闭即可。</span>
           </div>
         </details>
 
@@ -178,7 +178,7 @@
         </div>
         <div class="row" id="logicRow" style="margin-top:12px">
           <span class="hint">提示词逻辑：<b id="logicStat">内置 v1</b></span>
-          <button type="button" class="btn sm" id="btnLogicUpd" title="从 GitHub 拉取最新的 prompt-logic.json（推理顺序、高效输出要求、示例隔离说明）">联网更新</button>
+          <button type="button" class="btn sm" id="btnLogicUpd" title="从 GitHub 拉取最新的 prompt-logic.json（高效输出要求、示例隔离说明）">联网更新</button>
           <button type="button" class="btn sm" id="btnLogicReset" hidden title="丢弃在线逻辑，回到页面内置版本">恢复内置</button>
         </div>
       </section>
@@ -188,12 +188,12 @@
       <summary>使用说明与提示</summary>
       <div class="help-body">
         <p><b>生成</b>：第 1 步写一句需求并选场景（不选会按关键词自动判断），点「生成结构化提示词」或按 <code>Ctrl / ⌘ + Enter</code>。</p>
-        <p><b>微调</b>：第 2 步可直接改最终提示词，改动会回填六要素；展开「调整六要素」可逐项改角色、任务、背景、输出格式、示例与约束，并开关分步推理。三种形态：精简（默认，最省 token）/ Markdown 结构（<code># 角色</code>、<code># 任务</code>…，长提示词层级更清楚）/ 完整六要素（带模板标签、预置示例与高效输出要求）。</p>
+        <p><b>微调</b>：第 2 步可直接改最终提示词，改动会回填各要素；展开「调整要素」可逐项改角色、任务、背景、执行步骤、输出格式、示例与约束，并开关执行步骤。三种形态：精简（默认，最省 token）/ Markdown 结构（<code># 角色</code>、<code># 任务</code>…，长提示词层级更清楚）/ 完整形态（带模板标签、预置示例与高效输出要求）。</p>
         <p><b>复用</b>：在提示词里写 <code>{{变量名}}</code>（如 <code>{{原文}}</code>）会自动出现取值框，复制时替换成所填内容；左侧「提示词库」可把当前提示词命名保存，同名再存追加新版本（最多 10 版），支持搜索、载入、删除与查看旧版。</p>
         <p><b>带走</b>：「导出 .md」下载当前提示词（YAML 元信息头记录名称、场景、形态、变量）；「导出备份 / 导入文件」用于备份或迁移提示词库与版本历史（JSON 合并去重），也可直接导入 <code>.md</code> / <code>.txt</code> 提示词文件。</p>
         <p><b>自检</b>：下方检查注入防护、防泄露、事实与不确定性、隐私脱敏四类风险，缺失项可点「一键补上」把对应约束追加进提示词；同时检查互相矛盾的指令（如格式要分点、约束又禁止列表），只提示、需手动统一口径。</p>
         <p><b>试运行（可选）</b>：点「试运行」可把当前提示词发到真实模型看效果。推荐先运行 <code>python server.py</code> 并设置 <code>PW_API_KEY</code>，再用 <code>http://127.0.0.1:8000</code> 打开页面，接口选「本地代理」即可，密钥留在服务端；也可选 DeepSeek / OpenAI / 自定义 OpenAI 兼容接口，直接填 Base URL、模型与 API Key。</p>
-        <p><b>联网更新（可选）</b>：自检区下方显示当前提示词逻辑版本，点「联网更新」会从 GitHub 仓库拉取 <code>prompt-logic.json</code>（推理顺序、高效输出要求、示例隔离说明），校验后存本机缓存并立即按新逻辑重排提示词，失败则继续用当前逻辑；点「恢复内置」可还原。平时不联网，只在你点按钮时才请求。</p>
+        <p><b>联网更新（可选）</b>：自检区下方显示当前提示词逻辑版本，点「联网更新」会从 GitHub 仓库拉取 <code>prompt-logic.json</code>（高效输出要求、示例隔离说明），校验后存本机缓存并立即按新逻辑重排提示词，失败则继续用当前逻辑；点「恢复内置」可还原。平时不联网，只在你点按钮时才请求。</p>
         <p><b>隐私</b>：除主动点「联网更新」或「发送试跑」外，全部在浏览器本地完成，不联网；草稿、提示词库与版本历史只保存在本机浏览器。直接对接接口时 API Key 只存本机 localStorage，不会写进草稿、导出文件或备份；请求仅在你点「发送试跑」时发出。右上角可切换深色主题。</p>
       </div>
     </details>
