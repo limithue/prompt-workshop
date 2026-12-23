@@ -66,8 +66,13 @@
         <span class="hint">关闭后提示词不再要求模型展开推理过程，适合只需成稿的写作/翻译场景。</span>
       </div>
       <div class="assemble">
-        <div class="elt-head"><span class="dot"></span>完整提示词（可直接复制使用）</div>
-        <textarea id="assembled" readonly></textarea>
+        <div class="elt-head"><span class="dot"></span>最终提示词（可直接复制使用）
+          <span class="fmt-switch" id="fmtSwitch" role="group" aria-label="提示词输出形态">
+            <button type="button" class="on" id="btnFmtFull">完整六要素</button>
+            <button type="button" id="btnFmtCompact">精简实用版</button>
+          </span>
+        </div>
+        <textarea id="assembled"></textarea>
         <div class="row" style="margin-top:10px">
           <button class="btn" id="btnCopy">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -75,6 +80,7 @@
           </button>
           <span class="hint" id="tokenStat" style="margin-left:auto">约 0 tokens</span>
         </div>
+        <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回上方六要素；「精简实用版」去掉模板标签与场景预置示例，只留直接用于模型的硬信息。</p>
       </div>
     </section>
   </div>

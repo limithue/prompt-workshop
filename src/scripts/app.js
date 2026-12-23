@@ -295,6 +295,9 @@ let runSeq = 0;
 let cotEnabled = true;
 let exampleItems = []; // [{input, output}]
 let exampleListEl = null;
+// 精简实用版：去掉模板标签、场景预置示例与长段客套约束，只留能直接粘进模型的硬信息
+let compactMode = false;
+let presetExampleCount = 0; // 场景预置示例条数，精简版只保留用户自己加的示例
 // 上一次由程序写进需求框的示例文本。场景 chip 只在「需求框为空」或「内容仍是
 // 上一次自动填入的示例」时才换成新场景的示例；用户自己敲的需求一律保留，
 // 否则选个场景就把刚写好的需求冲掉，等于白写。
@@ -463,6 +466,7 @@ function buildPrompt(){
   els.context.value = sceneField(s.context, need);
   els.format.value = sceneField(s.format, need);
   exampleItems = parseExampleString(sceneField(s.example, need));
+  presetExampleCount = exampleItems.length;
   renderExampleList();
   els.constraints.value = sceneField(s.constraints, need) + EFFICIENCY_RULE;
   // built 要在刷新之前置位：updateAssembled 里会按 built 判断要不要刷新对比区的
@@ -516,14 +520,94 @@ function assembleText(){
   return parts.join("\n\n");
 }
 
+// 精简实用版：实际把提示词粘进模型时，六要素的模板标签、场景预置示例和长段
+// 高效输出说明往往比任务本身还长，反而稀释指令、拉低遵循度。这里只保留
+// 角色/任务/背景/输出格式/约束这些硬信息，示例只带用户自己新增的。
+function assembleCompactText(){
+  const get = k => els[k] ? els[k].value.trim() : "";
+  const compactEff = "直接给结果，不复述、不客套、不反问；信息不足自行合理假设，不省略需要完整产出的内容。";
+  const c = get("constraints").replace(EFFICIENCY_RULE, "").trim();
+  const lines = [];
+  if(get("role")) lines.push("角色：" + get("role"));
+  lines.push("任务：" + get("task"));
+  if(get("context")) lines.push("背景：" + get("context"));
+  if(get("format")) lines.push("输出格式：" + get("format"));
+  lines.push("约束：" + [c, compactEff].filter(Boolean).join("\n"));
+  const custom = assembleExamples().slice(presetExampleCount);
+  if(custom.length){
+    lines.push("示例：\n" + custom.map(p=>
+      "输入：" + (p.input || "（略）") + "\n输出：" + (p.output || "（略）")).join("\n\n"));
+  }
+  if(cotInstruction()) lines.push("推理：先列关键步骤与依据，再给结论，推理只保留与结果相关的部分。");
+  return lines.join("\n\n");
+}
+
+function composePrompt(){
+  return compactMode ? assembleCompactText() : assembleText();
+}
+
+function renderTokenStat(text){
+  const tok = estimateTokens(text);
+  if(!$("tokenStat")) return;
+  if(compactMode){
+    const full = estimateTokens(assembleText());
+    const saved = full > 0 ? Math.round((1 - tok / full) * 100) : 0;
+    $("tokenStat").textContent = "约 " + tok + " tokens（较完整版省 " + Math.max(0, saved) + "%）";
+  }else{
+    $("tokenStat").textContent = "约 " + tok + " tokens";
+  }
+}
+
+// 直接在最终提示词上改字后，把改动回填到六要素，避免两处内容打架。
+// 只认块首的「【标签】」或「标签：」；未识别的尾段并入约束条件，不丢用户补的要求。
+function syncFromAssembled(){
+  const text = $("assembled").value;
+  renderTokenStat(text);
+  const labelMap = {
+    "角色":"role", "任务":"task", "背景":"context", "背景上下文":"context",
+    "输出格式":"format", "参考示例":"example", "示例":"example",
+    "约束":"constraints", "约束条件":"constraints"
+  };
+  const leftover = [];
+  text.split(/\n{2,}/).forEach(block=>{
+    const nl = block.indexOf("\n");
+    const first = (nl < 0 ? block : block.slice(0, nl)).trim();
+    let label = (first.match(/^【([^】]+)】$/) || [])[1];
+    if(!label) label = (first.match(/^(角色|任务|背景|背景上下文|输出格式|参考示例|示例|约束|约束条件)[：:]$/) || [])[1];
+    const body = nl < 0 ? (label ? "" : block.trim()) : block.slice(nl + 1).trim();
+    if(label === "推理" || label === "推理过程") return; // CoT 由开关管理
+    if(label && labelMap[label]){
+      const key = labelMap[label];
+      if(key === "example"){
+        const pairs = [...body.matchAll(/输入[：:]\s*([\s\S]*?)\n\s*输出[：:]\s*([\s\S]*?)(?=\n\n示例\s*\d+[：:]|$)/g)]
+          .map(m=>({input:m[1].trim(), output:m[2].trim()}));
+        if(pairs.length){ exampleItems = pairs; presetExampleCount = 0; renderExampleList(); }
+      }else if(els[key]){
+        els[key].value = body;
+      }
+    }else if(body){
+      leftover.push(block.trim());
+    }
+  });
+  if(leftover.length && els.constraints){
+    const extra = leftover.join("\n\n");
+    if(!els.constraints.value.includes(extra)){
+      els.constraints.value = (els.constraints.value ? els.constraints.value + "\n\n" : "") + extra;
+    }
+  }
+  if(mode === "demo" && $("cmpScore") && $("cmpScore").style.display !== "none"){
+    renderPromptScores(composePrompt());
+  }
+}
+
 function updateAssembled(){
-  const text = assembleText();
+  const text = composePrompt();
   $("assembled").value = text;
-  if($("tokenStat")) $("tokenStat").textContent = "约 " + estimateTokens(text) + " tokens";
+  renderTokenStat(text);
   // 改任一要素后，若对比区已经出过提示词评分，就地刷新（演示模式评的是提示词，
   // 编辑后分数应当立即跟着变；真实 API 模式评的是回答，改了提示词就得重新对比）
   if(mode === "demo" && $("cmpScore") && $("cmpScore").style.display !== "none"){
-    renderPromptScores(assembleText());
+    renderPromptScores(text);
   }
 }
 
@@ -1132,10 +1216,8 @@ async function copyText(){
     await navigator.clipboard.writeText(text);
   }catch(e){
     const ta = $("assembled");
-    ta.removeAttribute("readonly");
     ta.select();
     document.execCommand("copy");
-    ta.setAttribute("readonly","");
   }
   toast("提示词已复制到剪贴板");
 }
@@ -1156,6 +1238,15 @@ function init(){
     if(lastRun.raw || lastRun.good) clearCompare();
   });
   $("cotToggle").onchange = e=>{ cotEnabled = e.target.checked; updateAssembled(); };
+  $("assembled").addEventListener("input", syncFromAssembled);
+  const setCompact = on=>{
+    compactMode = on;
+    $("btnFmtFull").classList.toggle("on", !on);
+    $("btnFmtCompact").classList.toggle("on", on);
+    updateAssembled();
+  };
+  $("btnFmtFull").onclick = ()=>setCompact(false);
+  $("btnFmtCompact").onclick = ()=>setCompact(true);
   $("btnCopy").onclick = copyText;
   $("btnCompare").onclick = runCompare;
   $("btnExample").onclick = ()=>{
