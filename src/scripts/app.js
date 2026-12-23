@@ -911,13 +911,14 @@ function renderDiffHl(){
 function getResultText(){
   const need = getNeed();
   const s = SCENES[currentScene];
-  const prompt = assembleText();
+  // 与第 2 步当前显示的形态一致：默认精简实用版，切了完整版就导出完整版
+  const prompt = composePrompt();
   // 演示模式不生成回答，导出的就是「提示词对照」本身
   if(mode === "demo" || !lastRun.raw || !lastRun.good){
     return "【需求】\n" + need + "\n\n" +
       "【场景】" + s.label + "\n\n" +
       "【原始提示词（大白话）】\n" + need + "\n\n" +
-      "【优化后提示词（六要素）】\n" + prompt + "\n\n" +
+      "【优化后提示词】\n" + prompt + "\n\n" +
       "（" + (mode === "demo"
         ? "演示模式不生成回答；把优化后提示词粘贴到任意大模型即可使用。回答对比与评分请切到「真实 API」。"
         : "尚未完成真实对比；点「开始对比」生成两份回答后再导出。") + "）\n";
@@ -927,7 +928,7 @@ function getResultText(){
   let text = "【需求】\n" + need + "\n\n" +
     "【场景】" + s.label + "\n\n" +
     "【原始提示词（大白话）】\n" + need + "\n\n" +
-    "【优化后提示词（六要素）】\n" + prompt + "\n\n" +
+    "【优化后提示词】\n" + prompt + "\n\n" +
     "【原始问法的回答】\n" + rawText + "\n\n" +
     "【优化后提示词的回答】\n" + goodText + "\n";
   // 已完成对比时，附上五项维度分与综合得分表，让报告可核对而不只是主观感受
@@ -1040,7 +1041,9 @@ function updateCompareHeaders(){
   const demo = mode === "demo";
   $("rawHead").textContent = demo ? "原始提示词" : "原始问法的回答";
   $("rawTag").textContent = demo ? "你写的原句" : "直接把需求丢给模型";
-  $("goodHead").textContent = demo ? "优化后提示词（六要素全文）" : "优化后提示词的回答";
+  $("goodHead").textContent = demo
+    ? (compactMode ? "优化后提示词（精简实用版）" : "优化后提示词（完整六要素）")
+    : "优化后提示词的回答";
   $("goodTag").textContent = demo ? "结构化输入" : "六要素提示词";
   $("btnCompareText").textContent = demo ? "对比两份提示词" : "开始对比";
   // 评分面板的标题也要跟着变：演示模式评的是「提示词」，API 模式评的是「回答」
@@ -1048,7 +1051,7 @@ function updateCompareHeaders(){
   if($("goodScoreTitle")) $("goodScoreTitle").textContent = demo ? "优化后提示词（六要素）" : "优化后提示词的回答";
   $("compareNote").innerHTML = demo
     ? "演示模式不生成回答——这里对照的是两份提示词本身。回答与评分必须来自真实模型，请切到「真实 API」。"
-    : "两栏放的是<b>回答</b>，不是提示词本身：原始提示词就是你第 1 步写的那句大白话，优化后提示词是第 2 步底部那段六要素全文（可点「复制提示词」对照）。";
+    : "两栏放的是<b>回答</b>，不是提示词本身：原始提示词就是你第 1 步写的那句大白话，优化后提示词是第 2 步顶部那段最终提示词（可点「复制提示词」对照）。";
 }
 
 function escapeHtml(s){
@@ -1152,7 +1155,8 @@ async function runCompare(){
     $("need").focus();
     return;
   }
-  const prompt = assembleText();
+  // 对比用的就是第 2 步当前显示的那份提示词（默认精简实用版），避免「看到的」与「对比的」不一致
+  const prompt = composePrompt();
   const mySeq = ++runSeq; // 本次对比的代次，后续每一步都要确认没被场景切换作废
   const rawBox = $("rawAns"), goodBox = $("goodAns");
   $("btnCompare").disabled = true;
@@ -1166,11 +1170,11 @@ async function runCompare(){
       rawBox.innerHTML = renderAnswer(need);
       goodBox.innerHTML = renderAnswer(prompt);
       // 两份提示词各按六要素打分：原始提示词只有一个「任务」句，得分会明显低，
-      // 与右侧六要素全文的差距一眼能看出来。
+      // 与右侧最终提示词的差距一眼能看出来。
       $("cmpScore").style.display = "";
       $("diffHl").style.display = "";
       renderPromptScores(prompt);
-      $("compareHint").textContent = "提示词对照完成：右侧是优化后的六要素全文";
+      $("compareHint").textContent = "提示词对照完成：右侧是优化后的最终提示词";
       renderApiStat();
       $("exportRow").style.display = "";
       return;
@@ -1248,6 +1252,7 @@ function init(){
     $("btnFmtFull").classList.toggle("on", !on);
     $("btnFmtCompact").classList.toggle("on", on);
     updateAssembled();
+    updateCompareHeaders(); // 对比区标题的「精简实用版 / 完整六要素」跟着切
   };
   $("btnFmtFull").onclick = ()=>setCompact(false);
   $("btnFmtCompact").onclick = ()=>setCompact(true);
