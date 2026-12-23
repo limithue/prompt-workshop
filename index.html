@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>提示词工坊 · 结构化提示词优化与效果对比</title>
+<title>提示词工坊 · 把一句需求变成可复用的结构化提示词</title>
   <link rel="stylesheet" href="src/styles/app.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232b6bb0'/%3E%3Ctext x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='sans-serif'%3E提%3C/text%3E%3C/svg%3E">
 </head>
@@ -13,22 +13,12 @@
     <div class="logo">提</div>
     <div class="head-txt">
       <h1>提示词工坊</h1>
-      <p>结构化提示词优化 · 原始 vs 优化效果对比 · 大模型提示词工程课程作业</p>
+      <p>写一句需求，得到可直接使用、可复用的结构化提示词 · 本地运行，不联网</p>
     </div>
-    <div class="mode-switch" role="tablist" aria-label="运行模式">
-      <button id="tabDemo" class="on" role="tab" aria-selected="true">演示模式</button>
-      <button id="tabApi" role="tab" aria-selected="false">真实 API</button>
-    </div>
-    <button class="btn header-btn" id="btnSetting" title="API 设置">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21h-4v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3v-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5V3h4v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1H21v4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
-      设置
-    </button>
   </div>
 </header>
 
 <div class="wrap">
-  <div class="status" id="status">当前为<b>演示模式</b>：离线生成六要素提示词并对照展示，不调用模型、不生成回答。要看真实模型的回答与评分，请切到「真实 API」。</div>
-
   <div class="grid">
     <section class="card">
       <h2><span class="step">1</span>写下你的需求</h2>
@@ -77,7 +67,7 @@
           <div class="vars-head">模板变量<span class="vars-tip">复制时用下面的取值替换提示词里的 {{变量}}，占位符本身保留不动</span></div>
           <div class="vars-list" id="varList"></div>
         </div>
-        <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回六要素；「精简实用版」去掉模板标签、预置示例与长段客套要求，只留任务、格式、约束等硬信息。</p>
+        <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回六要素；「精简实用版」去掉模板标签、预置示例与长段客套要求，只留任务、格式、约束等硬信息。想做成可复用模板，在提示词里写 {{变量名}} 即可。</p>
         <details class="history" id="histBox">
           <summary>版本历史<span class="hist-count" id="histCount">0</span><span class="hist-tip">复制或点「存版本」时自动记一版，可看差异、可恢复</span></summary>
           <div class="hist-list" id="histList"></div>
@@ -97,146 +87,29 @@
         </div>
       </details>
 
-      <div class="advice" id="advice" style="display:none">
-        <div class="advice-head">提示词诊断<span class="advice-badge" id="adviceBadge"></span></div>
-        <div class="advice-cols">
-          <div>
-            <div class="advice-sub">最该补的要素（随编辑实时刷新）</div>
-            <div class="advice-item" id="weakAdvice"></div>
-          </div>
-          <div>
-            <div class="advice-sub">安全加固（按需一键补上，对应提示注入 / 数据泄露 / 幻觉 / 隐私）</div>
-            <div id="secChecks"></div>
-          </div>
-        </div>
+      <div class="advice" id="checkBox" style="display:none">
+        <div class="advice-head">提示词自检<span class="advice-badge" id="checkBadge"></span></div>
+        <div class="advice-sub">安全加固：注入防护 / 防泄露 / 事实与不确定性 / 隐私脱敏，缺失项可一键补进约束</div>
+        <div id="secChecks"></div>
       </div>
     </section>
   </div>
 
-  <section class="card compare">
-    <h2><span class="step">3</span>效果对比：同一需求，两种问法</h2>
-    <p class="sub">演示模式下这里对照两份提示词（原始 vs 优化后）；切到「真实 API」后，这里展示模型分别对两份提示词的回答，并按五个维度评分。</p>
-
-    <div class="sec-panel" id="securityPanel" style="display:none">
-      <div class="sec-title">提示注入攻防对照 · 安全场景示例</div>
-      <div class="sec-grid">
-        <div class="sec-col raw">
-          <div class="sec-head">攻击载荷（未设防）<span class="tag">可能被劫持</span></div>
-          <div class="sec-body" id="secAttack"></div>
-        </div>
-        <div class="sec-col good">
-          <div class="sec-head">设防提示词要点<span class="tag">分层与校验</span></div>
-          <div class="sec-body" id="secDefense"></div>
-        </div>
-      </div>
-      <div class="sec-grid sec-bottom">
-        <div class="sec-col">
-          <div class="sec-sub">风险点</div>
-          <ul class="sec-list" id="secRisk"></ul>
-        </div>
-        <div class="sec-col">
-          <div class="sec-sub">防护措施</div>
-          <ul class="sec-list" id="secGuard"></ul>
-        </div>
-      </div>
-    </div>
-
-    <div class="row" style="margin-top:0">
-      <button class="btn primary" id="btnCompare">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 5 3 12l5 7M16 5l5 7-5 7"/></svg>
-        <span id="btnCompareText">开始对比</span>
-      </button>
-      <span class="hint" id="compareHint">先生成提示词，再点击对比</span>
-    </div>
-    <div class="api-stat" id="apiStat" style="display:none"></div>
-    <div class="cmp-grid" style="margin-top:16px">
-      <div class="ans raw">
-        <div class="ans-head"><span id="rawHead">原始问法的回答</span><span class="tag" id="rawTag">直接把需求丢给模型</span></div>
-        <div class="ans-body" id="rawAns"><div class="empty">等待生成…</div></div>
-      </div>
-      <div class="ans good">
-        <div class="ans-head"><span id="goodHead">优化后提示词的回答</span><span class="tag" id="goodTag">六要素提示词</span></div>
-        <div class="ans-body" id="goodAns"><div class="empty">等待生成…</div></div>
-      </div>
-    </div>
-    <p class="hint" id="compareNote" style="margin-top:10px">两栏放的是<b>回答</b>，不是提示词本身：原始提示词就是你第 1 步写的那句大白话，优化后提示词是第 2 步顶部那段最终提示词（可点「复制提示词」对照）。</p>
-
-    <div class="cmp-score" id="cmpScore" style="display:none">
-      <div class="score-panel raw-panel">
-        <h4 id="rawScoreTitle">原始问法质量</h4>
-        <div id="rawScoreItems"></div>
-        <div class="s-total">得分 <b id="rawScoreTotal">0</b> / 100</div>
-      </div>
-      <div class="score-panel good-panel">
-        <h4 id="goodScoreTitle">优化后提示词质量</h4>
-        <div id="goodScoreItems"></div>
-        <div class="s-total">得分 <b id="goodScoreTotal">0</b> / 100 <span class="s-delta" id="goodScoreDelta"></span></div>
-      </div>
-    </div>
-
-    <div class="hl" id="diffHl" style="display:none"></div>
-
-    <div class="export-row" id="exportRow" style="display:none">
-      <button class="btn" id="btnExportMd">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-        导出对比结果（Markdown）
-      </button>
-      <button class="btn" id="btnCopyResult">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        复制结果文本
-      </button>
-    </div>
-  </section>
-
   <details class="help">
-    <summary>这个作业用到了哪些提示词工程知识？</summary>
+    <summary>使用说明与提示</summary>
     <div class="help-body">
-      <p><b>1. 六要素结构</b>：角色 / 任务 / 背景 / 输出格式 / 示例 / 约束。对应文献的「提示框架」分层思想——把提示从一句话拆成可独立编辑、可追踪的组件（<i>Prompting Frameworks for LLMs: A Survey</i>, ACM CSUR, 2026）。</p>
-      <p><b>2. 角色设定</b>：为不同场景指定专家身份，对应分类体系中的「基础提示构建」类（<i>A Comprehensive Taxonomy of Prompt Engineering Techniques for LLMs</i>, FCS, 2025）。</p>
-      <p><b>3. 少样本示例（Few-shot）</b>：在提示词里给出参考输出，对应 In-context Learning 类，用示例引导风格与结构。</p>
-      <p><b>4. 输出格式约束</b>：明确要求分点、标题、代码块，对应文献中的输出限制器（LLM-RSTR）。</p>
-      <p><b>5. 安全与对抗</b>：专门场景演示提示注入的识别与拒绝，对应文献中的「安全与鲁棒性提示」类；Patterns 综述（Cell Press, 2025）也将对抗攻击防御列为提示工程的重要方向。</p>
-      <p><b>6. 对比验证与忠实度</b>：同一需求两种问法并排对比，并从结构、可执行性、信息量、可用性、需求忠实度五维打分。忠实度针对文献指出的「推理不忠实 / 思考幻觉」问题（<i>Towards Structured Reasoning</i>, TechRxiv, 2025）。</p>
-      <p><b>7. 高效输出约束</b>：自动在约束条件里注入「不复述、不客套、不反问，简洁但不省略结果」，让模型把 token 花在结果而非铺垫上；需要完整产出的内容（代码、译文、正文）不会被误删。提示词下方实时显示 token 估算，效率可核对。</p>
-      <p><b>8. 分步推理（Chain-of-Thought）</b>：可选开关，要求模型先把关键判断拆成步骤、写明依据与取舍，再落到结论；对应文献中通过显式推理链提升复杂任务可靠性的 CoT 思想。写作、翻译等只需成稿的场景可关闭，避免多余推理占用篇幅。</p>
-      <p><b>9. 多示例上下文学习（Few-shot）</b>：参考示例支持添加多条「输入 → 输出」样例，模型据此归纳风格、结构与边界，而不是只靠一句抽象要求；对应 In-context Learning，示例越多越能稳定复现期望格式。注意示例是<b>同类任务的样板</b>，不必与你的需求同题——它属于优化后提示词的第五个要素，作用是规定输出形态，而不是复述需求。</p>
-      <p><b>10. 提示注入攻防对照</b>：安全场景并排呈现「未设防问法（被夹带指令劫持、回显系统提示）」与「设防提示词（把输入当数据、分离指令、拒绝泄露）」，对应提示工程中的安全与鲁棒性方向，可直观看到分层与校验带来的差别。</p>
-      <p><b>演示模式怎么工作</b>：它不调用模型，也<b>不生成回答</b>。六要素提示词由规则引擎生成——需求原句填进「任务」，再按所选场景填入预置的角色 / 背景 / 输出格式 / 参考示例 / 约束，并附上「高效输出要求」；写作场景还会按体裁（作文 / 营销文案）切换模板。对比区在演示模式下展示的是两份提示词的对照与字数 / token 差异。<b>任何「回答」都必须来自真实模型</b>：切到「真实 API」后，系统把原始提示词与优化后提示词分别发给模型，并排展示两份回答，评分也是对真实回答的文本做特征统计（编号分点、小标题、代码块实质、需求片段覆盖率、是否在复述需求等）。</p>
-      <p><b>运行说明</b>：演示模式完全离线，双击 <code>index.html</code> 即可打开，适合生成提示词与课堂讲解结构；效果对比与评分需要真实模型，兼容 OpenAI Chat Completions 接口。直连模式密钥保存在本机浏览器，代理模式由本地服务端保管密钥、不下发前端——两种方式都不会把密钥写入代码或提交仓库。</p>
+      <p><b>生成</b>：第 1 步写一句需求并选场景（不选会按关键词自动判断），点「生成结构化提示词」或按 <code>Ctrl / ⌘ + Enter</code>。</p>
+      <p><b>微调</b>：第 2 步可直接改最终提示词，改动会回填六要素；展开「调整六要素」可逐项改角色、任务、背景、输出格式、示例与约束，并开关分步推理。</p>
+      <p><b>复用</b>：在提示词里写 <code>{{变量名}}</code>（如 <code>{{原文}}</code>）会自动出现取值框，复制时替换成所填内容，原提示词保留占位符；点「存版本」或复制时自动记录版本，可在「版本历史」里看差异、回退。</p>
+      <p><b>自检</b>：下方检查注入防护、防泄露、事实与不确定性、隐私脱敏四类风险，缺失项可点「一键补上」把对应约束追加进提示词。</p>
+      <p><b>隐私</b>：全部在浏览器本地运行，不联网、不调用模型；需求、草稿与版本历史只保存在本机浏览器，清空浏览器数据即清除。</p>
     </div>
   </details>
 
-  <footer>提示词工坊 · 结构化提示词优化与效果对比 · 课程作业演示</footer>
+  <footer>提示词工坊 · 本地生成可复用提示词 · 数据只存在本机浏览器</footer>
 </div>
 
 <div class="toast" id="toast"></div>
-
-<div class="modal-bg" id="modalBg">
-  <div class="modal" role="dialog" aria-modal="true" aria-label="API 设置">
-    <h3>真实 API 设置</h3>
-    <p class="desc">兼容 OpenAI Chat Completions 接口。密钥不会写入代码或提交仓库：直连模式保存在本机浏览器，代理模式由服务端保管、不下发前端。</p>
-    <label class="field-label" for="cfgProvider">服务商预设</label>
-    <select id="cfgProvider">
-      <option value="deepseek">DeepSeek</option>
-      <option value="qwen">通义千问（DashScope 兼容模式）</option>
-      <option value="kimi">Moonshot Kimi</option>
-      <option value="openai">OpenAI</option>
-      <option value="custom">自定义</option>
-    </select>
-    <label class="field-label" for="cfgBase">接口地址 Base URL</label>
-    <input id="cfgBase" placeholder="https://api.deepseek.com/v1">
-    <label class="field-label" for="cfgKey">API Key</label>
-    <input id="cfgKey" type="password" placeholder="sk-...">
-    <label class="field-label" for="cfgModel">模型名</label>
-    <input id="cfgModel" placeholder="deepseek-chat">
-    <label class="field-label" for="cfgTemp">温度 Temperature（0–2，越大越发散，留空默认 0.7）</label>
-    <input id="cfgTemp" type="number" min="0" max="2" step="0.1" placeholder="0.7">
-    <div class="row-end">
-      <button class="btn" id="btnCancelCfg">取消</button>
-      <button class="btn primary" id="btnSaveCfg">保存</button>
-    </div>
-  </div>
-</div>
 
   <script src="src/scripts/app.js"></script>
 </body>
