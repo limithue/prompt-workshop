@@ -1977,9 +1977,6 @@ const API_PRESETS = {
   custom:   {base:"",                             model:"",              needKey:false}
 };
 let apiCfg = {preset:"local", base:"", model:"", key:"", proxyToken:"", temperature:0.7, maxTokens:1024, picked:false};
-let runAbort = null;
-let runTimedOut = false;
-let runAnswer = "";
 
 function pageToken(){
   try{
@@ -2113,6 +2110,22 @@ function syncApiUi(){
     if(clearBtn) clearBtn.hidden = false;
   }
   $("apiModel").placeholder = p === "local" ? "留空使用服务端 PW_MODEL" : "deepseek-chat";
+  syncPresetPills();
+}
+// 服务商胶囊（参考 Prompt Optimizer 的提供商 pill 选择器）+ 顶栏接口状态点
+function syncPresetPills(){
+  const row = $("presetPills");
+  if(row && row.querySelectorAll){
+    Array.prototype.forEach.call(row.querySelectorAll(".pill"), b=>{
+      b.classList.toggle("on", b.getAttribute("data-preset") === apiCfg.preset);
+    });
+  }
+  const dot = $("modelDot");
+  if(dot){
+    const ok = apiCfg.preset === "local" ? !!pageToken() : !!apiCfg.key;
+    dot.classList.toggle("ok", ok);
+    dot.title = ok ? "接口已配置" : "尚未配置密钥";
+  }
 }
 function applyApiPreset(name){
   const next = API_PRESETS[name] ? name : "local";
@@ -2144,10 +2157,11 @@ function normalizeApiBase(raw){
   }catch(e){ throw new Error("Base URL 格式不正确"); }
   return s;
 }
-function buildApiRequest(text){
+function buildApiRequest(input, opts){
+  const o = opts || {};
   const local = apiCfg.preset === "local";
   const base = normalizeApiBase(apiCfg.base || (local ? localProxyAddr() : ""));
-  const model = (apiCfg.model || "").trim();
+  const model = String(o.model || apiCfg.model || "").trim();
   if(!local && !model) throw new Error("请填写模型名");
   let key = "";
   if(local){
@@ -2158,10 +2172,11 @@ function buildApiRequest(text){
     const preset = API_PRESETS[apiCfg.preset];
     if(!key && preset && preset.needKey) throw new Error("请填写 API Key");
   }
+  const messages = Array.isArray(input) ? input : [{role:"user", content:String(input || "")}];
   const payload = {
-    messages: [{role:"user", content:text}],
-    temperature: clampNum(apiCfg.temperature, 0, 2, 0.7),
-    max_tokens: Math.round(clampNum(apiCfg.maxTokens, 1, 4096, 1024))
+    messages,
+    temperature: clampNum(o.temperature != null ? o.temperature : apiCfg.temperature, 0, 2, 0.7),
+    max_tokens: Math.round(clampNum(o.maxTokens != null ? o.maxTokens : apiCfg.maxTokens, 1, 4096, 1024))
   };
   if(model) payload.model = model;
   const headers = {"Content-Type": "application/json"};
@@ -2201,84 +2216,50 @@ function extractApiAnswer(data){
   }
   return typeof content === "string" ? content.trim() : "";
 }
-async function runPrompt(){
-  if(runAbort){ runAbort.abort(); return; } // 请求进行中，再点一次即停止
-  const raw = $("assembled").value;
-  if(!raw.trim()){ toast("还没有可试跑的提示词"); return; }
-  readApiUi();
-  persistApiCfg();
-  const text = fillPromptVars(raw).trim();
-  let req;
-  try{ req = buildApiRequest(text); }
-  catch(err){ toast(err.message); return; }
-  if(promptVarNames(text).length) toast("还有未填的模板变量，已按占位符原样发送");
-  const out = $("runOut"), meta = $("runMeta"), btn = $("btnRunSend"), copyBtn = $("btnRunCopy");
-  const myAbort = new AbortController();
-  runAbort = myAbort;
-  runTimedOut = false;
-  runAnswer = "";
-  const started = Date.now();
-  btn.textContent = "停止";
-  btn.classList.add("stop");
-  copyBtn.hidden = true;
-  meta.textContent = "";
-  out.hidden = false;
-  out.classList.remove("err");
-  out.textContent = "正在请求" + (req.local ? "本地代理" : "接口") + "…";
-  const timer = setTimeout(()=>{ runTimedOut = true; myAbort.abort(); }, 120000);
-  try{
-    const resp = await fetch(req.endpoint, {
-      method:"POST", headers:req.headers, body:JSON.stringify(req.payload), signal:myAbort.signal
-    });
-    const rawText = await resp.text();
-    let data = null;
-    try{ data = JSON.parse(rawText); }catch(e){ /* 非 JSON 响应在下方统一报错 */ }
-    if(!resp.ok) throw new Error(extractApiError(data, rawText, resp.status, req.local));
-    if(!data) throw new Error("接口返回的不是 JSON，无法解析回答");
-    const answer = extractApiAnswer(data);
-    if(!answer) throw new Error("接口返回里没有找到回答内容（choices[0].message.content 为空）");
-    runAnswer = answer;
-    out.textContent = answer;
-    const secs = ((Date.now() - started) / 1000).toFixed(1);
-    const usage = data.usage || {};
-    const parts = [];
-    if(data.model) parts.push(String(data.model));
-    parts.push(secs + "s");
-    if(usage.prompt_tokens != null || usage.completion_tokens != null){
-      parts.push("tokens " + (usage.prompt_tokens != null ? usage.prompt_tokens : "?") +
-        " → " + (usage.completion_tokens != null ? usage.completion_tokens : "?"));
-    }
-    meta.textContent = parts.join(" · ");
-    copyBtn.hidden = false;
-  }catch(err){
-    out.classList.add("err");
-    if(runTimedOut){
-      out.textContent = "请求超时（120 秒），可调小「最大 tokens」或稍后再试。";
-    }else if(err && err.name === "AbortError"){
-      out.textContent = "已停止本次请求。";
-    }else if(err && err.name === "TypeError"){
-      out.textContent = req.local
-        ? "连不上本地代理：请确认已运行 python server.py，且 Base URL 与端口一致（默认 http://127.0.0.1:8000/v1）。"
-        : "网络请求失败：接口不可达，或被浏览器跨域（CORS）拦截。可改用「本地代理」模式（python server.py）。";
-      meta.textContent = "请求失败";
-    }else{
-      out.textContent = (err && err.message) ? err.message : "请求失败";
-      meta.textContent = "请求失败";
-    }
-  }finally{
-    clearTimeout(timer);
-    if(runAbort === myAbort) runAbort = null;
-    btn.textContent = "发送试跑";
-    btn.classList.remove("stop");
-  }
+// ---------- 通用模型调用：对照测试、AI 优化、连接测试共用 ----------
+async function requestChat(messages, opts){
+  const o = opts || {};
+  const req = buildApiRequest(messages, o);
+  const resp = await fetch(req.endpoint, {
+    method:"POST", headers:req.headers, body:JSON.stringify(req.payload), signal:o.signal
+  });
+  const rawText = await resp.text();
+  let data = null;
+  try{ data = JSON.parse(rawText); }catch(e){ /* 非 JSON 响应在下方统一报错 */ }
+  if(!resp.ok) throw new Error(extractApiError(data, rawText, resp.status, req.local));
+  if(!data) throw new Error("接口返回的不是 JSON，无法解析回答");
+  const answer = extractApiAnswer(data);
+  if(!answer) throw new Error("接口返回里没有找到回答内容（choices[0].message.content 为空）");
+  return {answer, model:data.model || req.payload.model || "默认", usage:data.usage || {}, local:req.local};
 }
-async function copyRunAnswer(){
-  if(!runAnswer){ toast("还没有可复制的回答"); return; }
+function friendlyApiError(err, local, timedOut){
+  if(timedOut) return "请求超时（120 秒），可调小「最大 tokens」或稍后再试。";
+  if(err && err.name === "AbortError") return "已停止本次请求。";
+  if(err && err.name === "TypeError"){
+    return local
+      ? "连不上本地代理：请确认已运行 python server.py，且 Base URL 与端口一致（默认 http://127.0.0.1:8000/v1）。"
+      : "网络请求失败：接口不可达，或被浏览器跨域（CORS）拦截。可改用「本地代理」模式（python server.py）。";
+  }
+  return (err && err.message) ? err.message : "请求失败";
+}
+function formatUsageMeta(r, secs){
+  const parts = [];
+  if(r.model) parts.push(String(r.model));
+  parts.push(secs.toFixed(1) + "s");
+  const u = r.usage || {};
+  if(u.prompt_tokens != null || u.completion_tokens != null){
+    parts.push("tokens " + (u.prompt_tokens != null ? u.prompt_tokens : "?") +
+      " → " + (u.completion_tokens != null ? u.completion_tokens : "?"));
+  }
+  return parts.join(" · ");
+}
+async function copyPlain(text, okMsg){
+  if(!text){ toast("还没有可复制的内容"); return; }
   try{
-    await navigator.clipboard.writeText(runAnswer);
+    await navigator.clipboard.writeText(text);
   }catch(e){
     const ta = document.createElement("textarea");
-    ta.value = runAnswer;
+    ta.value = text;
     ta.style.position = "fixed";
     ta.style.opacity = "0";
     document.body.appendChild(ta);
@@ -2286,7 +2267,438 @@ async function copyRunAnswer(){
     document.execCommand("copy");
     document.body.removeChild(ta);
   }
-  toast("回答已复制到剪贴板");
+  toast(okMsg || "已复制到剪贴板");
+}
+
+// ---------- 对照测试（Arena）：同题多栏并排跑真实输出 ----------
+// 借鉴 Prompt Optimizer 的「A 原始 / B 目标 + 可加测试栏」：每栏独立选模型、独立运行；
+// 默认 A 栏发第 1 步的需求原文（未加工基线），B 栏发当前提示词，好坏一眼可见。
+const ARENA_KEY = "prompt_workshop_arena_v1";
+const ARENA_MAX = 4;
+const ARENA_LETTERS = ["A", "B", "C", "D"];
+let arenaCols = [];
+let arenaModels = [];
+
+function newArenaRes(){ return {status:"idle", text:"", meta:"", view:"raw", abort:null}; }
+function defaultArenaCols(){
+  return [
+    {id:"c1", kind:"need", model:"", res:newArenaRes()},
+    {id:"c2", kind:"prompt", model:"", res:newArenaRes()}
+  ];
+}
+function loadArena(){
+  arenaCols = defaultArenaCols();
+  try{
+    const d = JSON.parse(localStorage.getItem(ARENA_KEY) || "null");
+    if(d && Array.isArray(d.cols) && d.cols.length){
+      const cols = d.cols.slice(0, ARENA_MAX).filter(c=>c && typeof c === "object");
+      if(cols.length){
+        arenaCols = cols.map((c, i)=>({
+          id:"c" + (i + 1),
+          kind:i === 0 ? "need" : "prompt",
+          model:typeof c.model === "string" ? c.model : "",
+          res:newArenaRes()
+        }));
+      }
+    }
+  }catch(e){ /* 配置损坏时用默认两栏 */ }
+}
+function persistArena(){
+  try{
+    localStorage.setItem(ARENA_KEY, JSON.stringify({cols: arenaCols.map(c=>({model:c.model}))}));
+  }catch(e){ /* 隐私模式等写入失败时静默降级 */ }
+}
+function arenaPromptFor(col){
+  if(col.kind === "need"){
+    const n = ($("need") && $("need").value || "").trim();
+    return {text:n, err:n ? "" : "第 1 步还没有写需求"};
+  }
+  const raw = $("assembled") ? $("assembled").value : "";
+  const text = fillPromptVars(raw).trim();
+  return {text, err:text ? "" : "还没有可测试的提示词，请先生成"};
+}
+function arenaAnyRunning(){ return arenaCols.some(c=>c.res && c.res.status === "running"); }
+function arenaModelChoices(){
+  const list = [];
+  const add = m=>{ m = String(m || "").trim(); if(m && list.indexOf(m) < 0) list.push(m); };
+  arenaModels.forEach(add);
+  arenaCols.forEach(c=>add(c.model));
+  add(apiCfg.model);
+  return list;
+}
+function escapeHtmlText(s){
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+// 极简 Markdown 预览：先转义再套标签，模型输出不可能注入 HTML
+function renderPreview(text){
+  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let inCode = false, listType = "", para = [];
+  const inline = s=>s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const flushPara = ()=>{
+    if(!para.length) return;
+    out.push("<p>" + inline(para.join("<br>")) + "</p>");
+    para = [];
+  };
+  const closeList = ()=>{
+    if(listType){ out.push("</" + listType + ">"); listType = ""; }
+  };
+  lines.forEach(raw=>{
+    if(/^```/.test(raw.trim())){
+      flushPara(); closeList();
+      if(inCode){ out.push("</pre>"); inCode = false; }
+      else{ out.push('<pre class="md-code">'); inCode = true; }
+      return;
+    }
+    if(inCode){ out.push(escapeHtmlText(raw)); return; }
+    const line = raw.trim();
+    if(!line){ flushPara(); closeList(); return; }
+    let m;
+    if((m = line.match(/^#{1,4}\s+(.+)$/))){
+      flushPara(); closeList();
+      out.push("<h4>" + inline(escapeHtmlText(m[1])) + "</h4>");
+      return;
+    }
+    if((m = line.match(/^[-*•]\s+(.+)$/))){
+      flushPara();
+      if(listType !== "ul"){ closeList(); out.push("<ul>"); listType = "ul"; }
+      out.push("<li>" + inline(escapeHtmlText(m[1])) + "</li>");
+      return;
+    }
+    if((m = line.match(/^\d+[.)、]\s*(.+)$/))){
+      flushPara();
+      if(listType !== "ol"){ closeList(); out.push("<ol>"); listType = "ol"; }
+      out.push("<li>" + inline(escapeHtmlText(m[1])) + "</li>");
+      return;
+    }
+    closeList();
+    para.push(escapeHtmlText(line));
+  });
+  flushPara(); closeList();
+  if(inCode) out.push("</pre>");
+  return out.join("\n");
+}
+function syncArenaRunBtn(){
+  const btn = $("btnArenaRun");
+  if(!btn) return;
+  const running = arenaAnyRunning();
+  btn.textContent = running ? "停止全部" : "测试全部";
+  btn.classList.toggle("stop", running);
+}
+function renderArena(){
+  const box = $("arenaCols");
+  if(!box) return;
+  box.innerHTML = "";
+  const choices = arenaModelChoices();
+  arenaCols.forEach((col, idx)=>{
+    const card = document.createElement("div");
+    card.className = "arena-col" + (col.res.status === "running" ? " running" : "");
+    const head = document.createElement("div");
+    head.className = "arena-col-head";
+    const letter = document.createElement("span");
+    letter.className = "arena-letter";
+    letter.textContent = ARENA_LETTERS[idx] || String(idx + 1);
+    const title = document.createElement("span");
+    title.className = "arena-col-title";
+    title.textContent = col.kind === "need" ? "原始需求" : "当前提示词";
+    head.appendChild(letter);
+    head.appendChild(title);
+    const sel = document.createElement("select");
+    sel.className = "arena-model";
+    sel.title = "本栏使用的模型（默认跟随模型管理）";
+    sel.setAttribute("aria-label", (ARENA_LETTERS[idx] || (idx + 1)) + " 栏模型");
+    const defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = arenaModels.length ? "默认模型" : "默认模型";
+    sel.appendChild(defOpt);
+    choices.forEach(m=>{
+      const o = document.createElement("option");
+      o.value = m;
+      o.textContent = m;
+      sel.appendChild(o);
+    });
+    sel.value = col.model || "";
+    sel.onchange = ()=>{ col.model = sel.value; persistArena(); };
+    head.appendChild(sel);
+    if(idx >= 2){
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "arena-del";
+      del.textContent = "×";
+      del.title = "移除该测试栏";
+      del.setAttribute("aria-label", "移除第 " + (idx + 1) + " 栏");
+      del.onclick = ()=>{
+        const c = arenaCols[idx];
+        if(c && c.res && c.res.abort) c.res.abort.abort();
+        arenaCols.splice(idx, 1);
+        persistArena();
+        renderArena();
+      };
+      head.appendChild(del);
+    }
+    card.appendChild(head);
+
+    const wrap = document.createElement("div");
+    wrap.className = "arena-out-wrap";
+    const st = col.res.status;
+    if(st === "idle"){
+      const ph = document.createElement("div");
+      ph.className = "arena-placeholder";
+      ph.textContent = col.kind === "need"
+        ? "发送第 1 步的需求原文，作为未加工的对照基线。点下方「运行」或上方「测试全部」。"
+        : "发送当前提示词（变量已替换）。点下方「运行」或上方「测试全部」。";
+      wrap.appendChild(ph);
+    }else if(st === "running"){
+      const pre = document.createElement("pre");
+      pre.className = "arena-out loading";
+      pre.textContent = "正在请求模型…";
+      wrap.appendChild(pre);
+    }else if(st === "done" && col.res.view === "preview"){
+      const div = document.createElement("div");
+      div.className = "arena-out preview";
+      div.innerHTML = renderPreview(col.res.text);
+      wrap.appendChild(div);
+    }else{
+      const pre = document.createElement("pre");
+      pre.className = "arena-out" + (st === "err" ? " err" : "");
+      pre.textContent = col.res.text;
+      wrap.appendChild(pre);
+    }
+    card.appendChild(wrap);
+
+    const foot = document.createElement("div");
+    foot.className = "arena-col-foot";
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.className = "arena-btn run" + (st === "running" ? " stop" : "");
+    runBtn.textContent = st === "running" ? "停止" : "运行";
+    runBtn.title = st === "running" ? "停止本栏请求" : "只运行本栏";
+    runBtn.onclick = ()=>runArenaColumn(col);
+    foot.appendChild(runBtn);
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "arena-btn";
+    copyBtn.textContent = "复制";
+    copyBtn.title = "复制本栏回答";
+    copyBtn.disabled = st !== "done";
+    copyBtn.onclick = ()=>copyPlain(col.res.text, "已复制本栏回答");
+    foot.appendChild(copyBtn);
+    if(st === "done"){
+      // 预览 / 原文 切换（参考 Prompt Optimizer 结果区）
+      const view = document.createElement("span");
+      view.className = "arena-view";
+      ["preview", "raw"].forEach(v=>{
+        const vb = document.createElement("button");
+        vb.type = "button";
+        vb.textContent = v === "preview" ? "预览" : "原文";
+        if((col.res.view || "raw") === v) vb.className = "on";
+        vb.onclick = ()=>{ col.res.view = v; renderArena(); };
+        view.appendChild(vb);
+      });
+      foot.appendChild(view);
+    }
+    const meta = document.createElement("span");
+    meta.className = "arena-meta";
+    meta.textContent = col.res.meta || "";
+    meta.title = col.res.meta || "";
+    foot.appendChild(meta);
+    card.appendChild(foot);
+
+    box.appendChild(card);
+  });
+  syncArenaRunBtn();
+}
+async function runArenaColumn(col){
+  if(!col) return;
+  if(col.res.status === "running"){
+    if(col.res.abort) col.res.abort.abort();
+    return;
+  }
+  const prep = arenaPromptFor(col);
+  if(prep.err){ toast(prep.err); return; }
+  readApiUi();
+  persistApiCfg();
+  let req;
+  try{ req = buildApiRequest(prep.text, {model:col.model || ""}); }
+  catch(err){ toast(err.message); return; }
+  if(col.kind === "prompt" && promptVarNames(prep.text).length) toast("还有未填的模板变量，已按占位符原样发送");
+  const myAbort = new AbortController();
+  const prevView = col.res.view || "raw";
+  col.res = {status:"running", text:"", meta:"", view:prevView, abort:myAbort};
+  renderArena();
+  let timedOut = false;
+  const timer = setTimeout(()=>{ timedOut = true; myAbort.abort(); }, 120000);
+  const started = Date.now();
+  try{
+    const r = await requestChat([{role:"user", content:prep.text}], {model:col.model || "", signal:myAbort.signal});
+    col.res = {status:"done", text:r.answer, meta:formatUsageMeta(r, (Date.now() - started) / 1000), view:prevView, abort:null};
+  }catch(err){
+    col.res = {status:"err", text:friendlyApiError(err, req.local, timedOut), meta:"请求失败", view:"raw", abort:null};
+  }finally{
+    clearTimeout(timer);
+    renderArena();
+  }
+}
+function runArenaAll(){
+  if(arenaAnyRunning()){
+    arenaCols.forEach(c=>{ if(c.res.status === "running" && c.res.abort) c.res.abort.abort(); });
+    return;
+  }
+  readApiUi();
+  persistApiCfg();
+  const runnable = arenaCols.filter(c=>c.res.status !== "running");
+  if(!runnable.length){ toast("没有可运行的测试栏"); return; }
+  runnable.forEach(c=>{ runArenaColumn(c); });
+}
+function addArenaCol(){
+  if(arenaCols.length >= ARENA_MAX){ toast("最多同时对比 " + ARENA_MAX + " 栏"); return; }
+  arenaCols.push({id:"c" + (arenaCols.length + 1), kind:"prompt", model:"", res:newArenaRes()});
+  persistArena();
+  renderArena();
+}
+async function fetchArenaModels(){
+  if(apiCfg.preset !== "local"){ arenaModels = []; renderArena(); return; }
+  try{
+    const base = normalizeApiBase(apiCfg.base || localProxyAddr());
+    const key = (isLocalProxyBase(base) && pageToken()) ? pageToken() : (apiCfg.proxyToken || "").trim();
+    if(!key) return;
+    const r = await fetch(base + "/models", {headers:{Authorization:"Bearer " + key}});
+    if(!r.ok) throw new Error("models " + r.status);
+    const d = await r.json();
+    const list = (d && Array.isArray(d.data) ? d.data : []).map(m=>m && m.id).filter(Boolean);
+    if(list.length){ arenaModels = list; renderArena(); }
+  }catch(e){ /* 拿不到白名单就只显示默认模型 */ }
+}
+
+// ---------- AI 分析 / AI 优化 / 继续优化（参考 Prompt Optimizer 的分析→优化→迭代链路） ----------
+const AI_ANALYZE_SYS = "你是资深提示词评审专家。只诊断不改写全文：按影响从大到小列出不超过 5 条问题，每条格式为「问题 → 具体改法」，最后用一句话给出总体判断。";
+const AI_OPTIMIZE_SYS = "你是资深提示词工程专家。任务：优化用户给出的提示词，使其更清晰、可执行、可验证。要求：1) 保留原任务意图、关键信息与必须遵守的约束；2) 补齐或修正角色、任务、输出格式、约束与边界；3) 删除空话、重复与互相矛盾的指令；4) 沿用原提示词的结构与标签写法（如「角色：…」「【输出格式】…」），除非改进方向另有要求；5) 只输出优化后的完整提示词，不要解释，不要加代码围栏，不要写「以下是优化后的提示词」。";
+let optState = {open:false, mode:"", busy:false, result:"", meta:"", error:"", applied:false, abort:null};
+
+function cleanAiFence(s){
+  let t = String(s || "").trim();
+  const m = t.match(/^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n```\s*$/);
+  if(m) t = m[1].trim();
+  return t;
+}
+function syncOptUi(){
+  const panel = $("optPanel");
+  if(!panel) return;
+  panel.hidden = !optState.open;
+  if(!optState.open) return;
+  const out = $("optOut"), badge = $("optBadge"), meta = $("optMeta");
+  const applyBtn = $("btnOptApply"), copyBtn = $("btnOptCopy"), iterBtn = $("btnOptIterate"), hint = $("optHint");
+  if(badge){
+    badge.textContent = optState.busy ? "请求中…" : optState.applied ? "已应用" : optState.mode === "analyze" ? "分析结果" : "优化稿";
+    badge.classList.toggle("applied", !optState.busy && optState.applied);
+  }
+  if(hint){
+    hint.textContent = optState.mode === "analyze"
+      ? "分析只诊断不改写；可填改进方向后点「继续优化」让模型按建议改写"
+      : "结果只在面板里预览；点「应用为当前提示词」才会替换正文并留一版历史";
+  }
+  if(out){
+    out.hidden = !(optState.busy || optState.result || optState.error);
+    out.classList.toggle("loading", optState.busy);
+    out.classList.toggle("err", !optState.busy && !!optState.error);
+    out.textContent = optState.busy ? "正在请求模型…" : (optState.error || optState.result);
+  }
+  if(applyBtn){
+    applyBtn.hidden = optState.mode !== "optimize";
+    applyBtn.disabled = optState.busy || !optState.result || optState.applied;
+    applyBtn.textContent = optState.applied ? "已应用" : "应用为当前提示词";
+  }
+  if(copyBtn){ copyBtn.hidden = !optState.result; copyBtn.disabled = optState.busy; }
+  if(iterBtn) iterBtn.disabled = optState.busy || !optState.result;
+  if(meta) meta.textContent = optState.meta || "";
+}
+async function runAi(kind, iterate){
+  const promptText = $("assembled") ? $("assembled").value.trim() : "";
+  if(!promptText){ toast("还没有可分析 / 优化的提示词，请先生成"); return; }
+  if(optState.busy){ toast("模型正在返回，请稍候"); return; }
+  readApiUi();
+  persistApiCfg();
+  const dir = ($("optDir") && $("optDir").value || "").trim();
+  const prev = optState.result || "";
+  const prevMode = optState.mode;
+  let messages;
+  if(kind === "analyze"){
+    messages = [
+      {role:"system", content:AI_ANALYZE_SYS},
+      {role:"user", content:"请评审下面这段提示词：\n<<<\n" + promptText + "\n>>>"}
+    ];
+  }else{
+    let user = "待优化的提示词如下（保留原任务意图）：\n<<<\n" + promptText + "\n>>>";
+    if(iterate && prev){
+      user += "\n\n上一轮" + (prevMode === "analyze" ? "评审意见" : "优化稿") +
+        "（可参考，取其合理处）：\n<<<\n" + prev + "\n>>>";
+    }
+    if(dir) user += "\n\n改进方向：" + dir;
+    messages = [{role:"system", content:AI_OPTIMIZE_SYS}, {role:"user", content:user}];
+  }
+  optState = {open:true, mode:kind, busy:true, result:"", meta:"", error:"", applied:false, abort:null};
+  syncOptUi();
+  const myAbort = new AbortController();
+  optState.abort = myAbort;
+  let timedOut = false;
+  const timer = setTimeout(()=>{ timedOut = true; myAbort.abort(); }, 120000);
+  const started = Date.now();
+  try{
+    const r = await requestChat(messages, {signal:myAbort.signal, maxTokens:Math.max(apiCfg.maxTokens || 1024, 1600)});
+    const answer = kind === "optimize" ? cleanAiFence(r.answer) : r.answer;
+    optState = {open:true, mode:kind, busy:false, result:answer,
+      meta:formatUsageMeta(r, (Date.now() - started) / 1000), error:"", applied:false, abort:null};
+  }catch(err){
+    optState = {open:true, mode:kind, busy:false, result:"",
+      meta:"", error:friendlyApiError(err, apiCfg.preset === "local", timedOut), applied:false, abort:null};
+  }finally{
+    clearTimeout(timer);
+    syncOptUi();
+  }
+}
+function applyAiResult(){
+  if(!optState.result || optState.mode !== "optimize"){ toast("请先点「AI 优化」生成优化稿"); return; }
+  if(optState.applied) return;
+  const text = optState.result;
+  $("assembled").value = text;
+  syncFromAssembled();
+  recordSnapshot(text, true);
+  optState.applied = true;
+  syncOptUi();
+  toast("已应用 AI 优化稿，并记入版本历史");
+}
+
+// ---------- 模型管理弹窗 ----------
+function openModelModal(){
+  const m = $("modelModal");
+  if(!m) return;
+  m.hidden = false;
+  syncApiUi();
+  if($("apiTestMeta")) $("apiTestMeta").textContent = "";
+  fetchArenaModels();
+}
+function closeModelModal(){
+  const m = $("modelModal");
+  if(m) m.hidden = true;
+}
+async function testApiConnection(){
+  readApiUi();
+  persistApiCfg();
+  const meta = $("apiTestMeta"), btn = $("btnApiTest");
+  let req;
+  try{ req = buildApiRequest([{role:"user", content:"只回复两个字：可用"}], {maxTokens:16}); }
+  catch(err){ if(meta) meta.textContent = "✗ " + err.message; return; }
+  if(btn) btn.disabled = true;
+  if(meta) meta.textContent = "正在测试连接…";
+  const started = Date.now();
+  try{
+    const r = await requestChat([{role:"user", content:"只回复两个字：可用"}], {maxTokens:16});
+    if(meta) meta.textContent = "✓ 连接成功 · " + formatUsageMeta(r, (Date.now() - started) / 1000) + " · 回复：" + r.answer.slice(0, 16);
+  }catch(err){
+    if(meta) meta.textContent = "✗ " + friendlyApiError(err, req.local, false);
+  }finally{
+    if(btn) btn.disabled = false;
+  }
 }
 function clearApiKey(){
   if(apiCfg.preset === "local"){
@@ -2337,10 +2749,10 @@ function init(){
   syncApiUi();
 
   $("btnBuild").onclick = buildPrompt;
-  // 快捷键：需求框里写完后 Ctrl/⌘ + Enter 直接生成；Esc 收起抽屉与命名表单
+  // 快捷键：需求框里写完后 Ctrl/⌘ + Enter 直接生成；Esc 收起抽屉、弹窗与命名表单
   document.addEventListener("keydown", e=>{
     if((e.ctrlKey || e.metaKey) && e.key === "Enter"){ e.preventDefault(); buildPrompt(); }
-    if(e.key === "Escape"){ closeLibForm(); closeDrawer(); }
+    if(e.key === "Escape"){ closeLibForm(); closeDrawer(); closeModelModal(); }
   });
   // 需求文本被改动后把「自动填入」标记清掉，此后再选场景不会覆盖用户写的需求
   $("need").addEventListener("input", ()=>{ autoFilledNeed = ""; saveDraft(); });
@@ -2356,15 +2768,44 @@ function init(){
   $("btnFmtFull").onclick = ()=>setFormat("full");
   $("btnCopy").onclick = copyText;
   $("btnExport").onclick = exportCurrent;
-  $("btnRun").onclick = ()=>{
-    const panel = $("runPanel");
+
+  // 对照测试面板：点「对照测试」展开 / 收起（沿用原来试运行面板的交互，不占默认版面）
+  $("btnArena").onclick = ()=>{
+    const panel = $("arenaPanel");
     if(!panel) return;
     panel.hidden = !panel.hidden;
     if(!panel.hidden){
-      syncApiUi();
-      if(panel.scrollIntoView) panel.scrollIntoView({block:"nearest"});
+      renderArena();
+      if(typeof panel.scrollIntoView === "function") panel.scrollIntoView({block:"nearest"});
     }
   };
+
+  // AI 分析 / 优化 / 迭代
+  $("btnAiAnalyze").onclick = ()=>runAi("analyze", false);
+  $("btnAiOptimize").onclick = ()=>runAi("optimize", false);
+  $("btnOptIterate").onclick = ()=>runAi("optimize", true);
+  $("btnOptApply").onclick = applyAiResult;
+  $("btnOptCopy").onclick = ()=>copyPlain(optState.result, "已复制优化结果");
+  $("btnOptClose").onclick = ()=>{ optState.open = false; syncOptUi(); };
+
+  // 对照测试 Arena
+  $("btnArenaRun").onclick = runArenaAll;
+  $("btnArenaAdd").onclick = addArenaCol;
+
+  // 模型管理弹窗
+  $("btnModel").onclick = openModelModal;
+  $("btnModelClose").onclick = closeModelModal;
+  $("btnModelDone").onclick = closeModelModal;
+  $("modelModal").addEventListener("click", e=>{ if(e.target === $("modelModal")) closeModelModal(); });
+  const pills = $("presetPills");
+  if(pills && pills.querySelectorAll){
+    Array.prototype.forEach.call(pills.querySelectorAll(".pill"), b=>{
+      b.onclick = ()=>{
+        applyApiPreset(b.getAttribute("data-preset"));
+        if($("apiTestMeta")) $("apiTestMeta").textContent = "";
+      };
+    });
+  }
   $("apiPreset").onchange = e=>applyApiPreset(e.target.value);
   ["apiBase","apiModel","apiKey"].forEach(id=>{
     $(id).addEventListener("input", ()=>{ readApiUi(); persistApiCfg(); });
@@ -2373,8 +2814,7 @@ function init(){
     $(id).addEventListener("input", ()=>{ readApiUi(); persistApiCfg(); });
     $(id).addEventListener("change", ()=>{ readApiUi(); persistApiCfg(); syncApiUi(); });
   });
-  $("btnRunSend").onclick = runPrompt;
-  $("btnRunCopy").onclick = copyRunAnswer;
+  $("btnApiTest").onclick = testApiConnection;
   $("btnRunClearKey").onclick = clearApiKey;
   $("btnSaveVer").onclick = ()=>{
     if(!built){ toast("请先生成提示词"); return; }
@@ -2430,6 +2870,11 @@ function init(){
     setNeedValue("帮我写一个能统计每天步数、并生成每周运动周报的功能，要能分享给朋友看。");
     buildPrompt();
   }
+
+  // 对照测试：恢复上次的测试栏数量与各栏模型，拉取本地代理的模型白名单
+  loadArena();
+  renderArena();
+  fetchArenaModels();
 
   // 逻辑包全程联网：打开页面立即同步一次；之后网络恢复或切回标签页（间隔 5 分钟以上）自动刷新
   autoSyncLogic();

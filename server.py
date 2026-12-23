@@ -321,7 +321,21 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "upstream": UPSTREAM,
                 "model": DEFAULT_MODEL,
+                "models": sorted(ALLOWED_MODELS),
                 "key_configured": bool(API_KEY),
+            })
+            return
+
+        if path == "/v1/models":
+            # 只返回白名单模型，供页面「对照测试」每栏选模型；仍需代理令牌
+            if not self._authorized():
+                self._send_json(401, {"error": {"message": "缺少或错误的本机代理令牌",
+                                                "code": "LOCAL_TOKEN"}})
+                return
+            self._send_json(200, {
+                "object": "list",
+                "data": [{"id": m, "object": "model", "owned_by": "local-proxy"}
+                         for m in sorted(ALLOWED_MODELS)],
             })
             return
 
