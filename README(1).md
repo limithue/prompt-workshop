@@ -75,13 +75,15 @@ $env:PW_API_KEY="sk-xxxx"
 python server.py
 ```
 
-启动后访问 `http://127.0.0.1:8000`，设置里 Base URL 填 `http://127.0.0.1:8000/v1`，API Key 随便填（如 `local`）。服务端把 `/v1/chat/completions` 原样转发给上游，密钥只存在于进程环境变量，不再下发到前端。默认只监听 `127.0.0.1`。
+启动后访问 `http://127.0.0.1:8000`，设置里 Base URL 填 `http://127.0.0.1:8000/v1`，API Key 可留空——页面由本服务托管时会自动带上代理令牌；双击 `index.html` 直接打开时，把启动日志里打印的令牌填进 API Key。服务端把 `/v1/chat/completions` 转发给上游（只接受 `application/json`，请求字段按白名单过滤），密钥只存在于进程环境变量，不再下发到前端。所有请求都要带令牌，任意网页或局域网设备都借不到本机密钥。默认只监听 `127.0.0.1`。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `PW_API_KEY` | 空 | 上游真实密钥，必需 |
 | `PW_UPSTREAM` | `https://api.deepseek.com/v1` | 上游 Base URL |
 | `PW_MODEL` | `deepseek-chat` | 默认模型名 |
+| `PW_MODELS` | 同 `PW_MODEL` | 允许调用的模型名，逗号分隔；不在列表里的模型返回 400 |
+| `PW_TOKEN` | 自动生成 | 代理令牌，不设则随机生成并保存在 `.pw_token`（已忽略，不入库） |
 | `PW_HOST` / `PW_PORT` | `127.0.0.1` / `8000` | 监听地址与端口 |
 | `PW_DB` | `data/workshop.db` | 账号与历史记录的 SQLite 文件路径 |
 

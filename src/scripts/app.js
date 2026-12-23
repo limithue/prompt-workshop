@@ -239,6 +239,24 @@ const PROVIDERS = {
   custom:{base:"", model:""}
 };
 const CFG_KEY = "prompt_workshop_cfg_v1";
+
+// 由 server.py 托管页面时注入的代理令牌（<meta name="pw-token">）。代理要求带令牌，
+// 页面同源读取即可自动带上，用户不用手抄；file:// 直接打开时为空，仍走用户填的 key。
+const PAGE_TOKEN = (document.querySelector('meta[name="pw-token"]') || {}).content || "";
+
+// 配置是否指向「托管本页面的那个本地代理」：只有这种情况才用内置令牌，
+// 避免把令牌发给别的服务商。
+function isLocalProxy(c){
+  if(!PAGE_TOKEN || !c || !c.base) return false;
+  try{
+    const u = new URL(c.base), p = new URL(location.href);
+    if(u.protocol !== p.protocol || u.port !== p.port) return false;
+    // localhost 与 127.0.0.1 指向同一台机，按回环等同处理
+    const loop = h => h === "localhost" || h === "127.0.0.1" || h === "[::1]";
+    return u.hostname === p.hostname || (loop(u.hostname) && loop(p.hostname));
+  }catch(e){ return false; }
+}
+
 // 需求输入长度上限：超长文本会让演示模式逐行打字拖到卡顿、让「需求忠实度」
 // 的 2-gram 片段集合爆炸，也容易超出模型上下文，这里统一截断并提示。
 const MAX_NEED = 600;
@@ -1021,7 +1039,10 @@ function setMode(m){
     st.innerHTML = "当前为<b>演示模式</b>：离线生成六要素提示词并对照展示，不调用模型、不生成回答。要看真实模型的回答与评分，请切到「真实 API」。";
   }else{
     const c = loadCfg();
-    if(!c.key){
+    if(isLocalProxy(c)){
+      st.className = "status api";
+      st.innerHTML = "当前为<b>真实 API 模式</b>（本机代理）：密钥只在服务端，页面用内置令牌调用，将使用 " + escapeHtml(c.model||"默认模型") + " 分别回答两份提示词。";
+    }else if(!c.key){
       st.className = "status warn";
       st.innerHTML = "当前为<b>真实 API 模式</b>，但尚未配置密钥。请先点右上角「设置」填写 API Key；或切回演示模式。";
     }else{
@@ -1110,6 +1131,11 @@ async function requestOnce(url, c, messages){
     const e = new Error("HTTP " + resp.status + (errMsg ? "：" + errMsg : ""));
     e.retryable = true; throw e;
   }
+  // 本机代理令牌失效：这不是用户配的 API Key 的问题，别让它落到「检查 API Key」的提示里
+  const errCode = (data && data.error && typeof data.error === "object") ? (data.error.code || "") : "";
+  if(resp.status === 401 && errCode === "LOCAL_TOKEN"){
+    throw new Error("本机代理令牌无效：刷新页面即可重新获取；若用 file:// 直接打开，请把启动日志里的令牌填进设置");
+  }
   // 401 / 403 通常是密钥无效或没有权限，单独点明，避免用户当成网络问题反复重试
   if(resp.status === 401 || resp.status === 403){
     throw new Error("鉴权失败（HTTP " + resp.status + "），请检查 API Key 是否有效、是否有该模型的调用权限" + (errMsg ? "：" + errMsg : ""));
@@ -1121,8 +1147,11 @@ async function requestOnce(url, c, messages){
 }
 
 async function callAPI(messages){
-  const c = loadCfg();
-  if(!c.key) throw new Error("未配置 API Key");
+  const cfg = loadCfg();
+  const local = isLocalProxy(cfg);
+  if(!cfg.key && !local) throw new Error("未配置 API Key");
+  // 代理模式用页面内置令牌，直连模式才用用户自己填的 key
+  const c = local ? Object.assign({}, cfg, {key:PAGE_TOKEN}) : cfg;
   const url = (c.base||"").replace(/\/$/,"") + "/chat/completions";
   let lastErr;
   // 最多重试 1 次：仅对可重试错误（网络层失败、超时、5xx、429）生效，避免把业务错误重复请求
@@ -1183,7 +1212,7 @@ async function runCompare(){
     goodBox.innerHTML = '<span class="spin"></span>模型正在思考…';
     $("compareHint").textContent = "正在生成两份回答，请稍候…";
     const c = loadCfg();
-    if(!c.key){
+    if(!c.key && !isLocalProxy(c)){
       throw new Error("请先在右上角「设置」中配置 API Key，或切换到演示模式");
     }
     const [a,b] = await Promise.all([
@@ -1294,7 +1323,8 @@ function init(){
       temperature:temp
     };
     if(!cfg.base){ toast("请填写接口地址 Base URL"); return; }
-    if(!cfg.key){ toast("请填写 API Key"); return; }
+    // 指向本机代理时用页面内置令牌，API Key 可以留空
+    if(!cfg.key && !isLocalProxy(cfg)){ toast("请填写 API Key（用本机代理时可留空）"); return; }
     saveCfg(cfg);
     closeSetting();
     setMode("api");
