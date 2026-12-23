@@ -601,6 +601,53 @@ function composePrompt(){
   return compactMode ? assembleCompactText() : assembleText();
 }
 
+// ---------- 模板变量（借鉴 Prompt Optimizer 的变量工作区） ----------
+// 提示词里写 {{变量名}} 就自动生成取值表单；复制时把占位符换成填好的值，
+// 原提示词本身保留占位符，同一套指令换输入即可复用，不用每次重写。
+const VAR_RE = /\{\{\s*([^{}\n]{1,24}?)\s*\}\}/g;
+let varValues = {};     // 变量名 -> 已填取值（跨编辑保留）
+let varRenderKey = "";  // 上次渲染的变量名列表，没变就不重建输入框，避免打字丢焦点
+function promptVarNames(text){
+  const names = [];
+  String(text || "").replace(VAR_RE, (m, name)=>{ if(!names.includes(name)) names.push(name); return m; });
+  return names;
+}
+function renderVarBox(){
+  const box = $("varBox");
+  if(!box) return;
+  const names = promptVarNames($("assembled").value);
+  if(!names.length){ box.style.display = "none"; varRenderKey = ""; $("varList").innerHTML = ""; return; }
+  box.style.display = "";
+  const key = names.join("\u0001");
+  if(key === varRenderKey) return;
+  varRenderKey = key;
+  const list = $("varList");
+  list.innerHTML = "";
+  names.forEach(name=>{
+    const field = document.createElement("label");
+    field.className = "var-field";
+    const tag = document.createElement("span");
+    tag.className = "var-name";
+    tag.textContent = "{{" + name + "}}";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "var-input";
+    input.placeholder = "填入「" + name + "」的值（留空则保留占位符）";
+    input.value = varValues[name] || "";
+    input.addEventListener("input", ()=>{ varValues[name] = input.value; });
+    field.appendChild(tag);
+    field.appendChild(input);
+    list.appendChild(field);
+  });
+}
+// 用已填的变量值替换提示词里的占位符；没填的保留原样，便于继续当模板用
+function fillPromptVars(text){
+  return String(text || "").replace(VAR_RE, (m, name)=>{
+    const v = (varValues[name] || "").trim();
+    return v ? v : m;
+  });
+}
+
 function renderTokenStat(text){
   const tok = estimateTokens(text);
   if(!$("tokenStat")) return;
@@ -618,6 +665,7 @@ function renderTokenStat(text){
 function syncFromAssembled(){
   const text = $("assembled").value;
   renderTokenStat(text);
+  renderVarBox();
   const labelMap = {
     "角色":"role", "任务":"task", "背景":"context", "背景上下文":"context",
     "输出格式":"format", "参考示例":"example", "示例":"example",
@@ -662,6 +710,7 @@ function updateAssembled(){
   const text = composePrompt();
   $("assembled").value = text;
   renderTokenStat(text);
+  renderVarBox();
   // 改任一要素后，若对比区已经出过提示词评分，就地刷新（演示模式评的是提示词，
   // 编辑后分数应当立即跟着变；真实 API 模式评的是回答，改了提示词就得重新对比）
   if(mode === "demo" && $("cmpScore") && $("cmpScore").style.display !== "none"){
@@ -1479,17 +1528,25 @@ function clearHistory(){
 }
 
 async function copyText(){
-  const text = $("assembled").value;
-  if(!text){ toast("还没有可复制的提示词"); return; }
+  const raw = $("assembled").value;
+  if(!raw){ toast("还没有可复制的提示词"); return; }
+  // 模板变量：复制的是替换后的成品，历史里仍记带占位符的模板，方便换输入复用
+  const text = fillPromptVars(raw);
+  const filled = text !== raw;
+  recordSnapshot(raw, true); // 复制过 = 准备拿去用的一版，自动留档
   try{
     await navigator.clipboard.writeText(text);
   }catch(e){
-    const ta = $("assembled");
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
     ta.select();
     document.execCommand("copy");
+    document.body.removeChild(ta);
   }
-  recordSnapshot(text, true); // 复制过 = 准备拿去用的一版，自动留档
-  toast("提示词已复制到剪贴板");
+  toast(filled ? "提示词已复制（已替换模板变量）" : "提示词已复制到剪贴板");
 }
 
 function init(){
@@ -1501,6 +1558,10 @@ function init(){
   buildPrompt();
 
   $("btnBuild").onclick = buildPrompt;
+  // 快捷键（借鉴 promptfoo Web UI 的键盘优先）：需求框里写完后 Ctrl/⌘ + Enter 直接生成
+  document.addEventListener("keydown", e=>{
+    if((e.ctrlKey || e.metaKey) && e.key === "Enter"){ e.preventDefault(); buildPrompt(); }
+  });
   // 需求文本被改动后，上一次对比回答不再对应新需求，清空过期结果；
   // 同时把「自动填入」标记清掉，此后再选场景不会覆盖用户写的需求。
   $("need").addEventListener("input", ()=>{

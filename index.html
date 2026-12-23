@@ -42,7 +42,7 @@
       <p class="hint" style="margin:8px 0 0">切换场景只改专业身份与输出格式；需求框里自己写的内容不会被覆盖。</p>
 
       <div class="row">
-        <button class="btn primary" id="btnBuild">
+        <button class="btn primary" id="btnBuild" title="快捷键 Ctrl / ⌘ + Enter">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 3 14 9-14 9V3Z"/></svg>
           生成结构化提示词
         </button>
@@ -72,6 +72,10 @@
           </button>
           <button type="button" class="btn" id="btnSaveVer" title="把当前提示词存入版本历史，便于回退与对比">存版本</button>
           <span class="hint" id="tokenStat" style="margin-left:auto">约 0 tokens</span>
+        </div>
+        <div class="vars" id="varBox" style="display:none">
+          <div class="vars-head">模板变量<span class="vars-tip">复制时用下面的取值替换提示词里的 {{变量}}，占位符本身保留不动</span></div>
+          <div class="vars-list" id="varList"></div>
         </div>
         <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回六要素；「精简实用版」去掉模板标签、预置示例与长段客套要求，只留任务、格式、约束等硬信息。</p>
         <details class="history" id="histBox">
