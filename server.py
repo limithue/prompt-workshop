@@ -132,9 +132,10 @@ ALLOWED_ORIGINS = {
 # 未审核的 model 等于把「一次请求花多少」的决定权交给调用方。
 ALLOWED_FIELDS = {
     "model", "messages", "temperature", "top_p", "max_tokens",
-    "presence_penalty", "frequency_penalty", "stop", "seed",
+    "presence_penalty", "frequency_penalty", "stop", "seed", "thinking",
 }
-MAX_OUT_TOKENS = 4096
+# 单次回答的 token 上限（含思考模型的思考 tokens）：4096 会被思考过程吃满导致正文为空，放到 8192
+MAX_OUT_TOKENS = 8192
 
 # 允许调用的模型名：默认只放开 PW_MODEL，需要多模型时用 PW_MODELS 显式列出。
 ALLOWED_MODELS = {
@@ -500,6 +501,15 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 cap = MAX_OUT_TOKENS
             payload["max_tokens"] = max(1, min(cap, MAX_OUT_TOKENS))
+
+        # DeepSeek 思考开关只接受 {"type": "enabled"|"disabled"}；上游不是 DeepSeek 时直接丢弃，避免未知字段报 400
+        if "thinking" in payload:
+            th = payload.get("thinking")
+            if "deepseek" in UPSTREAM.lower() and isinstance(th, dict) and th.get("type") in ("enabled", "disabled") \
+                    and set(th.keys()) <= {"type"}:
+                payload["thinking"] = {"type": th["type"]}
+            else:
+                payload.pop("thinking", None)
 
         if not API_KEY:
             self._send_json(400, {

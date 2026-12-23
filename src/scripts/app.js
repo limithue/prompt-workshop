@@ -374,6 +374,13 @@ function autoFormatFor(mode, need){
 function dropAll(text, list){ return list.reduce((t, s)=> s ? t.split(s).join("") : t, String(text || "")); }
 function stripEff(text){ return dropAll(text, [EFFICIENCY_RULE, activeEff()]); }
 function stripCompactEff(text){ return dropAll(text, [COMPACT_EFF, activeCompactEff()]); }
+// 约束里是否已经自带「高效输出」类要求（AI 优化稿、安全防护补丁常已含），命中两条以上就不再自动追加，避免重复
+function effCovered(text){
+  const t = String(text || "");
+  const hits = [/直接输出成品|不写开场|不写客套|不要客套/, /不确定|假设/, /不省略|完整输出|完整内容/]
+    .filter(re=>re.test(t)).length;
+  return hits >= 2;
+}
 function useLogic(pack, source, fetchedAt){
   const prevEff = activeEff();
   // 当前提示词若仍是自动模板生成且没被手改过，换逻辑后直接按新模板重排，用户不用再点生成
@@ -882,8 +889,8 @@ function assembleText(){
       val = cotEnabled && els.steps ? els.steps.value.trim() : "";
     }else{
       val = els[f.key] ? els[f.key].value.trim() : "";
-      // 从精简 / Markdown 版编辑回填时约束里不含高效输出说明，完整版补回
-      if(f.key === "constraints" && val && !val.includes("【高效输出要求】")) val += activeEff();
+      // 从精简 / Markdown 版编辑回填时约束里不含高效输出说明，完整版补回；约束已自带同类要求就不重复追加
+      if(f.key === "constraints" && val && !val.includes("【高效输出要求】") && !effCovered(val)) val += activeEff();
     }
     // 空要素（关掉执行步骤、没有示例）直接省略，不留只有标签的空段浪费 token
     return val ? "【" + name + "】\n" + val : "";
@@ -907,7 +914,7 @@ function compactBlocks(){
   if(get("context") && get("context") !== autoCtx) blocks.push({label:"背景", text:get("context")});
   if(cotEnabled && get("steps")) blocks.push({label:"步骤", text:get("steps")});
   if(get("format")) blocks.push({label:"输出格式", text:get("format")});
-  blocks.push({label:"约束", text:[c, compactEff].filter(Boolean).join("\n")});
+  blocks.push({label:"约束", text:[c, effCovered(c) ? "" : compactEff].filter(Boolean).join("\n")});
   const custom = assembleExamples().slice(presetExampleCount);
   if(custom.length){
     blocks.push({label:"示例", text:activeExampleNote() + "\n\n[示例开始]\n" + custom.map((p, i)=>
@@ -1073,7 +1080,8 @@ function parseAssembled(text){
     "输出格式":"format", "参考示例":"example", "示例":"example",
     "约束":"constraints", "约束条件":"constraints"
   };
-  const skipLabels = {"推理":1, "推理过程":1, "推理要求":1};
+  const skipLabels = {"推理":1, "推理过程":1, "推理要求":1,
+    "高效输出要求":1, "示例隔离说明":1, "示例说明":1}; // 自动附加的块，回填时丢掉，避免越存越长
   const fields = {}, examples = [], leftovers = [];
   let cur = null;
   const flushCur = ()=>{
@@ -1093,7 +1101,7 @@ function parseAssembled(text){
       // 精简版任务不带「请完成以下任务：」前缀，回填时补回，切完整版口径一致
       if(c.key === "task" && body && !/^请完成以下任务/.test(body)) body = "请完成以下任务：" + body;
       // 精简/Markdown 版约束末尾带高效输出尾句：回填时剥掉，生成时按当前形态与逻辑再加，避免重复
-      if(c.key === "constraints") body = stripCompactEff(body).trim();
+      if(c.key === "constraints") body = stripCompactEff(stripEff(body)).trim();
       fields[c.key] = body;
     }else if(c.kind === "example"){
       parseExampleBlock(c.lines.join("\n")).forEach(p=>examples.push(p));
@@ -1106,8 +1114,11 @@ function parseAssembled(text){
     let label = null, inlineBody = null, m;
     if((m = t.match(/^#{1,4}\s+(.+?)\s*$/))){
       label = m[1].trim();
-    }else if((m = t.match(/^【([^】]+)】$/))){
-      label = m[1].trim();
+    }else if((m = t.match(/^【([^】]+)】(.*)$/))){
+      // 独占一行的【小节】一律当标签（未识别的进 leftovers 保留）；
+      // 但「【标签】内容」写在同一行的只认已知标签 / 自动块，避免把输出规格里的【小节】误拆
+      const lb = m[1].trim(), rest = m[2];
+      if(rest.trim() === "" || labelMap[lb] || skipLabels[lb]){ label = lb; inlineBody = rest; }
     }else if((m = t.match(/^(角色|任务|背景|背景上下文|执行步骤|步骤|输出格式|参考示例|示例|约束|约束条件|推理要求|推理过程|推理)[：:]\s*(.*)$/))){
       label = m[1];
       inlineBody = m[2];
@@ -2046,7 +2057,7 @@ function loadApiCfg(){
       apiCfg.key = typeof d.key === "string" ? d.key : "";
       apiCfg.proxyToken = typeof d.proxyToken === "string" ? d.proxyToken : "";
       apiCfg.temperature = clampNum(d.temperature, 0, 2, 0.7);
-      apiCfg.maxTokens = Math.round(clampNum(d.maxTokens, 1, 4096, 1024));
+      apiCfg.maxTokens = Math.round(clampNum(d.maxTokens, 1, 8192, 1024));
       apiCfg.picked = d.picked === true;
     }
   }catch(e){ /* 配置损坏时用默认值 */ }
@@ -2078,7 +2089,7 @@ function readApiUi(){
   apiCfg.base = $("apiBase").value.trim();
   apiCfg.model = $("apiModel").value.trim();
   apiCfg.temperature = clampNum($("apiTemp").value, 0, 2, 0.7);
-  apiCfg.maxTokens = Math.round(clampNum($("apiMax").value, 1, 4096, 1024));
+  apiCfg.maxTokens = Math.round(clampNum($("apiMax").value, 1, 8192, 1024));
   if(apiCfg.preset === "local") apiCfg.proxyToken = $("apiKey").value.trim();
   else apiCfg.key = $("apiKey").value.trim();
 }
@@ -2176,8 +2187,10 @@ function buildApiRequest(input, opts){
   const payload = {
     messages,
     temperature: clampNum(o.temperature != null ? o.temperature : apiCfg.temperature, 0, 2, 0.7),
-    max_tokens: Math.round(clampNum(o.maxTokens != null ? o.maxTokens : apiCfg.maxTokens, 1, 4096, 1024))
+    max_tokens: Math.round(clampNum(o.maxTokens != null ? o.maxTokens : apiCfg.maxTokens, 1, 8192, 1024))
   };
+  // DeepSeek 的思考开关（本地代理上游 / 直连 DeepSeek 才发）：辅助调用关掉思考，避免思考 tokens 吃光额度、正文为空或等太久
+  if(o.thinking && (local || /api\.deepseek\.com/i.test(base))) payload.thinking = {type: o.thinking};
   if(model) payload.model = model;
   const headers = {"Content-Type": "application/json"};
   if(key) headers.Authorization = "Bearer " + key;
@@ -2228,9 +2241,24 @@ async function requestChat(messages, opts){
   try{ data = JSON.parse(rawText); }catch(e){ /* 非 JSON 响应在下方统一报错 */ }
   if(!resp.ok) throw new Error(extractApiError(data, rawText, resp.status, req.local));
   if(!data) throw new Error("接口返回的不是 JSON，无法解析回答");
+  const choice = data.choices && data.choices[0];
+  const finishReason = choice && choice.finish_reason ? String(choice.finish_reason) : "";
+  const msg = choice && choice.message ? choice.message : {};
+  const reasoning = typeof msg.reasoning_content === "string" ? msg.reasoning_content
+    : (typeof msg.reasoning === "string" ? msg.reasoning : "");
   const answer = extractApiAnswer(data);
-  if(!answer) throw new Error("接口返回里没有找到回答内容（choices[0].message.content 为空）");
-  return {answer, model:data.model || req.payload.model || "默认", usage:data.usage || {}, local:req.local};
+  if(!answer){
+    // 思考模型（deepseek-flash / deepseek-v4-pro 等）会先花 tokens 思考：上限不够时正文为空、finish_reason=length
+    if(finishReason === "length" && reasoning){
+      throw new Error("模型把 token 额度都花在思考过程上，没输出正文（finish_reason=length）。请打开右上角「模型」把「最大 tokens」调大，或换用非思考模型（如 deepseek-chat）后重试。");
+    }
+    if(finishReason === "length"){
+      throw new Error("模型回答达到最大 tokens 上限，正文为空。请打开右上角「模型」把「最大 tokens」调大后重试。");
+    }
+    throw new Error("接口返回里没有找到回答内容（choices[0].message.content 为空）");
+  }
+  return {answer, model:data.model || req.payload.model || "默认", usage:data.usage || {}, local:req.local,
+    finishReason, truncated: finishReason === "length"};
 }
 function friendlyApiError(err, local, timedOut){
   if(timedOut) return "请求超时（120 秒），可调小「最大 tokens」或稍后再试。";
@@ -2251,6 +2279,7 @@ function formatUsageMeta(r, secs){
     parts.push("tokens " + (u.prompt_tokens != null ? u.prompt_tokens : "?") +
       " → " + (u.completion_tokens != null ? u.completion_tokens : "?"));
   }
+  if(r.truncated) parts.push("已达 tokens 上限，可能被截断");
   return parts.join(" · ");
 }
 async function copyPlain(text, okMsg){
@@ -2530,7 +2559,9 @@ async function runArenaColumn(col){
   const timer = setTimeout(()=>{ timedOut = true; myAbort.abort(); }, 120000);
   const started = Date.now();
   try{
-    const r = await requestChat([{role:"user", content:prep.text}], {model:col.model || "", signal:myAbort.signal});
+    // 与 AI 分析/优化一致：上限至少 4096 且关掉 DeepSeek 思考，避免正文为空或一栏等几十秒
+    const r = await requestChat([{role:"user", content:prep.text}], {model:col.model || "", signal:myAbort.signal,
+      maxTokens:Math.max(apiCfg.maxTokens || 1024, 4096), thinking:"disabled"});
     col.res = {status:"done", text:r.answer, meta:formatUsageMeta(r, (Date.now() - started) / 1000), view:prevView, abort:null};
   }catch(err){
     col.res = {status:"err", text:friendlyApiError(err, req.local, timedOut), meta:"请求失败", view:"raw", abort:null};
@@ -2572,19 +2603,51 @@ async function fetchArenaModels(){
 
 // ---------- AI 分析 / AI 优化 / 继续优化（参考 Prompt Optimizer 的分析→优化→迭代链路） ----------
 const AI_ANALYZE_SYS = "你是资深提示词评审专家。只诊断不改写全文：按影响从大到小列出不超过 5 条问题，每条格式为「问题 → 具体改法」，最后用一句话给出总体判断。";
-const AI_OPTIMIZE_SYS = "你是资深提示词工程专家。任务：优化用户给出的提示词，使其更清晰、可执行、可验证。要求：1) 保留原任务意图、关键信息与必须遵守的约束；2) 补齐或修正角色、任务、输出格式、约束与边界；3) 删除空话、重复与互相矛盾的指令；4) 沿用原提示词的结构与标签写法（如「角色：…」「【输出格式】…」），除非改进方向另有要求；5) 只输出优化后的完整提示词，不要解释，不要加代码围栏，不要写「以下是优化后的提示词」。";
-let optState = {open:false, mode:"", busy:false, result:"", meta:"", error:"", applied:false, abort:null};
+const AI_OPTIMIZE_SYS = "你是资深提示词工程专家。任务：优化用户给出的提示词，使其更清晰、可执行、可验证。要求：1) 保留原任务意图、关键信息与必须遵守的约束；2) 补齐或修正角色、任务、输出格式、约束与边界；3) 删除空话、重复与互相矛盾的指令；4) 沿用原提示词的结构与标签写法（如「角色：…」「【输出格式】…」），除非改进方向另有要求；5) 只输出优化后的完整提示词，不要解释，不要加代码围栏，不要写「以下是优化后的提示词」这类开场白，也不要输出 <<< 或 >>> 分隔符。";
+let optState = {open:false, mode:"", busy:false, result:"", meta:"", error:"", applied:false, truncated:false, abort:null};
 
-function cleanAiFence(s){
-  let t = String(s || "").trim();
-  const m = t.match(/^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n```\s*$/);
-  if(m) t = m[1].trim();
-  return t;
+// AI 优化稿清理：思考 / 指令模型常把代码围栏、<<< >>> 分隔符、开场白一起吐回来，应用到正文前统一剥掉
+function stripAiDelims(t){
+  return String(t || "").replace(/^[ \t]*(?:<<<|>>>)[ \t]*\n?/, "").replace(/\n?[ \t]*(?:<<<|>>>)[ \t]*$/, "").trim();
+}
+function stripAiFence(t){
+  const m = String(t || "").match(/^```[a-zA-Z0-9_-]*[ \t]*\n([\s\S]*?)\n```\s*$/);
+  return m ? m[1].trim() : String(t || "").trim();
+}
+function stripAiPreamble(t){
+  const lines = String(t || "").split("\n");
+  let changed = true;
+  while(changed && lines.length > 1){
+    changed = false;
+    while(lines.length && !lines[0].trim()) lines.shift();
+    const first = lines.length ? lines[0].trim() : "";
+    if(!first) break;
+    if(/^(以下是|下面是|这是)/.test(first) && /(优化后|改写后|修改后|完善后|整理后)/.test(first) && first.length <= 42){
+      lines.shift(); changed = true;
+    }else if(/^(优化后|改写后|修改后|完善后)的?(完整)?(提示词|版本|结果)[^。\n]{0,12}[：:]?$/.test(first)){
+      lines.shift(); changed = true;
+    }
+  }
+  return lines.join("\n").trim();
+}
+function cleanAiOutput(s){
+  let t = String(s || "").replace(/\r\n?/g, "\n").trim();
+  for(let i = 0; i < 4; i++){
+    const before = t;
+    t = stripAiFence(t);
+    t = stripAiDelims(t);
+    t = stripAiFence(t);
+    t = stripAiPreamble(t);
+    if(t === before) break;
+  }
+  return t.trim();
 }
 function syncOptUi(){
   const panel = $("optPanel");
   if(!panel) return;
   panel.hidden = !optState.open;
+  // 请求进行中禁用两个入口按钮，避免重复点（要中止用面板里的「停止生成」）
+  ["btnAiAnalyze","btnAiOptimize"].forEach(id=>{ const b = $(id); if(b) b.disabled = !!optState.busy; });
   if(!optState.open) return;
   const out = $("optOut"), badge = $("optBadge"), meta = $("optMeta");
   const applyBtn = $("btnOptApply"), copyBtn = $("btnOptCopy"), iterBtn = $("btnOptIterate"), hint = $("optHint");
@@ -2593,9 +2656,13 @@ function syncOptUi(){
     badge.classList.toggle("applied", !optState.busy && optState.applied);
   }
   if(hint){
-    hint.textContent = optState.mode === "analyze"
-      ? "分析只诊断不改写；可填改进方向后点「继续优化」让模型按建议改写"
-      : "结果只在面板里预览；点「应用为当前提示词」才会替换正文并留一版历史";
+    let text = optState.busy
+      ? "正在请求模型…（可点「停止生成」中止本次请求）"
+      : optState.mode === "analyze"
+        ? "分析只诊断不改写；可填改进方向后点「继续优化」让模型按建议改写"
+        : "结果只在面板里预览；点「应用为当前提示词」才会替换正文并留一版历史";
+    if(!optState.busy && optState.truncated) text += "；注意：回答达到当前「最大 tokens」上限、可能被截断，可到右上角「模型」里调大";
+    hint.textContent = text;
   }
   if(out){
     out.hidden = !(optState.busy || optState.result || optState.error);
@@ -2609,7 +2676,11 @@ function syncOptUi(){
     applyBtn.textContent = optState.applied ? "已应用" : "应用为当前提示词";
   }
   if(copyBtn){ copyBtn.hidden = !optState.result; copyBtn.disabled = optState.busy; }
-  if(iterBtn) iterBtn.disabled = optState.busy || !optState.result;
+  if(iterBtn){
+    iterBtn.disabled = !optState.busy && !optState.result;
+    iterBtn.textContent = optState.busy ? "停止生成" : "继续优化";
+    iterBtn.title = optState.busy ? "停止本次 AI 请求" : "带着改进方向在上一版结果上继续打磨";
+  }
   if(meta) meta.textContent = optState.meta || "";
 }
 async function runAi(kind, iterate){
@@ -2621,6 +2692,7 @@ async function runAi(kind, iterate){
   const dir = ($("optDir") && $("optDir").value || "").trim();
   const prev = optState.result || "";
   const prevMode = optState.mode;
+  const prevSnap = {mode:prevMode, result:prev, meta:optState.meta || "", applied:!!optState.applied, truncated:!!optState.truncated};
   let messages;
   if(kind === "analyze"){
     messages = [
@@ -2636,7 +2708,7 @@ async function runAi(kind, iterate){
     if(dir) user += "\n\n改进方向：" + dir;
     messages = [{role:"system", content:AI_OPTIMIZE_SYS}, {role:"user", content:user}];
   }
-  optState = {open:true, mode:kind, busy:true, result:"", meta:"", error:"", applied:false, abort:null};
+  optState = {open:true, mode:kind, busy:true, result:"", meta:"", error:"", applied:false, truncated:false, abort:null};
   syncOptUi();
   const myAbort = new AbortController();
   optState.abort = myAbort;
@@ -2644,28 +2716,76 @@ async function runAi(kind, iterate){
   const timer = setTimeout(()=>{ timedOut = true; myAbort.abort(); }, 120000);
   const started = Date.now();
   try{
-    const r = await requestChat(messages, {signal:myAbort.signal, maxTokens:Math.max(apiCfg.maxTokens || 1024, 1600)});
-    const answer = kind === "optimize" ? cleanAiFence(r.answer) : r.answer;
+    // AI 分析 / 优化属于辅助调用：关掉 DeepSeek 思考模式，快且不会把 tokens 全花在思考上；上限仍至少给 4096
+    const r = await requestChat(messages, {signal:myAbort.signal, maxTokens:Math.max(apiCfg.maxTokens || 1024, 4096), thinking:"disabled"});
+    const answer = kind === "optimize" ? cleanAiOutput(r.answer) : r.answer;
+    if(kind === "optimize" && !answer) throw new Error("模型没有返回可用的提示词正文");
     optState = {open:true, mode:kind, busy:false, result:answer,
-      meta:formatUsageMeta(r, (Date.now() - started) / 1000), error:"", applied:false, abort:null};
+      meta:formatUsageMeta(r, (Date.now() - started) / 1000), error:"", applied:false, truncated:!!r.truncated, abort:null};
   }catch(err){
-    optState = {open:true, mode:kind, busy:false, result:"",
-      meta:"", error:friendlyApiError(err, apiCfg.preset === "local", timedOut), applied:false, abort:null};
+    if(err && err.name === "AbortError" && !timedOut && prevSnap.result){
+      // 用户手动停止：保留上一轮结果，避免手滑把已拿到的优化稿清掉
+      optState = {open:true, mode:prevSnap.mode, busy:false, result:prevSnap.result, meta:prevSnap.meta,
+        error:"", applied:prevSnap.applied, truncated:prevSnap.truncated, abort:null};
+      toast("已停止本次请求，保留上一次结果");
+    }else{
+      optState = {open:true, mode:kind, busy:false, result:"", meta:"",
+        error:friendlyApiError(err, apiCfg.preset === "local", timedOut), applied:false, truncated:false, abort:null};
+    }
   }finally{
     clearTimeout(timer);
+    if(optState) optState.abort = null;
     syncOptUi();
   }
 }
 function applyAiResult(){
   if(!optState.result || optState.mode !== "optimize"){ toast("请先点「AI 优化」生成优化稿"); return; }
   if(optState.applied) return;
-  const text = optState.result;
+  const text = optState.result.trim();
+  const parsed = parseAssembled(text);
+  const fieldKeys = ["role","task","context","steps","format","constraints"];
+  const hasStructured = fieldKeys.some(k=>parsed.fields[k] !== undefined);
+  if(hasStructured){
+    // 回填各要素：AI 稿里没写的要素清空，避免旧场景的背景 / 示例在下次重排时又混回来
+    fieldKeys.forEach(k=>{
+      if(!els[k]) return;
+      if(k === "steps"){
+        const v = parsed.fields.steps || "";
+        els.steps.value = v;
+        cotEnabled = !!v;
+        if($("cotToggle")) $("cotToggle").checked = cotEnabled;
+        return;
+      }
+      let v = parsed.fields[k] || "";
+      if(k === "constraints") v = stripCompactEff(stripEff(v)).trim();
+      els[k].value = v;
+    });
+    // 参考示例：AI 稿带了就替换，没带就清空；预置示例计数归零，避免重排时又塞回旧示例
+    exampleItems = parsed.examples.length ? parsed.examples : [];
+    presetExampleCount = 0;
+    renderExampleList();
+    // 未识别的自定义小节（如【输入处理】）并入约束，保留 AI 补充的规则；自动块（【高效输出要求】）解析时已丢弃
+    if(parsed.leftovers.length && els.constraints){
+      const extra = parsed.leftovers.join("\n\n");
+      if(!els.constraints.value.includes(extra)){
+        els.constraints.value = (els.constraints.value ? els.constraints.value + "\n\n" : "") + extra;
+      }
+    }
+    // 形态高亮跟随 AI 稿结构，避免「显示精简版、内容却是【标签】」
+    if(/^#{1,4}\s+\S/m.test(text)) promptFormat = "markdown";
+    else if(/^【[^】]+】\s*$/m.test(text)) promptFormat = "full";
+    else promptFormat = "compact";
+    syncFormatButtons();
+  }
   $("assembled").value = text;
-  syncFromAssembled();
+  renderTokenStat(text);
+  renderVarBox();
+  renderChecks();
+  saveDraft();
   recordSnapshot(text, true);
   optState.applied = true;
   syncOptUi();
-  toast("已应用 AI 优化稿，并记入版本历史");
+  toast(hasStructured ? "已应用 AI 优化稿，并回填各要素、记入版本历史" : "已应用 AI 优化稿（未识别到标签结构，未回填要素），并记入版本历史");
 }
 
 // ---------- 模型管理弹窗 ----------
@@ -2692,7 +2812,7 @@ async function testApiConnection(){
   if(meta) meta.textContent = "正在测试连接…";
   const started = Date.now();
   try{
-    const r = await requestChat([{role:"user", content:"只回复两个字：可用"}], {maxTokens:16});
+    const r = await requestChat([{role:"user", content:"只回复两个字：可用"}], {maxTokens:16, thinking:"disabled"});
     if(meta) meta.textContent = "✓ 连接成功 · " + formatUsageMeta(r, (Date.now() - started) / 1000) + " · 回复：" + r.answer.slice(0, 16);
   }catch(err){
     if(meta) meta.textContent = "✗ " + friendlyApiError(err, req.local, false);
@@ -2783,7 +2903,10 @@ function init(){
   // AI 分析 / 优化 / 迭代
   $("btnAiAnalyze").onclick = ()=>runAi("analyze", false);
   $("btnAiOptimize").onclick = ()=>runAi("optimize", false);
-  $("btnOptIterate").onclick = ()=>runAi("optimize", true);
+  $("btnOptIterate").onclick = ()=>{
+    if(optState.busy){ if(optState.abort) optState.abort.abort(); return; }
+    runAi("optimize", true);
+  };
   $("btnOptApply").onclick = applyAiResult;
   $("btnOptCopy").onclick = ()=>copyPlain(optState.result, "已复制优化结果");
   $("btnOptClose").onclick = ()=>{ optState.open = false; syncOptUi(); };
