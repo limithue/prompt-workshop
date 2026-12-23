@@ -55,33 +55,36 @@
     </section>
 
     <section class="card">
-      <h2><span class="step">2</span>六要素结构化提示词</h2>
-      <p class="sub">下面每一项都可以直接修改。改完后底部的完整提示词会实时同步。</p>
-      <div class="elt" id="eltList"></div>
-      <div class="cot-row">
-        <label class="cot-toggle" for="cotToggle">
-          <input type="checkbox" id="cotToggle" checked>
-          <span class="cot-txt">启用分步推理（Chain-of-Thought）：先列出关键推理步骤与依据，再给出最终结论</span>
-        </label>
-        <span class="hint">关闭后提示词不再要求模型展开推理过程，适合只需成稿的写作/翻译场景。</span>
-      </div>
+      <h2><span class="step">2</span>可直接使用的提示词</h2>
+      <p class="sub">默认是精简实用版，复制即可粘贴到任意大模型；要逐项调整角色、背景、输出格式等，再展开下方「调整六要素」。</p>
       <div class="assemble">
-        <div class="elt-head"><span class="dot"></span>最终提示词（可直接复制使用）
+        <div class="elt-head"><span class="dot"></span>最终提示词（可直接编辑、复制）
           <span class="fmt-switch" id="fmtSwitch" role="group" aria-label="提示词输出形态">
-            <button type="button" class="on" id="btnFmtFull">完整六要素</button>
-            <button type="button" id="btnFmtCompact">精简实用版</button>
+            <button type="button" id="btnFmtFull">完整六要素</button>
+            <button type="button" class="on" id="btnFmtCompact">精简实用版</button>
           </span>
         </div>
         <textarea id="assembled"></textarea>
         <div class="row" style="margin-top:10px">
-          <button class="btn" id="btnCopy">
+          <button class="btn primary" id="btnCopy">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             复制提示词
           </button>
           <span class="hint" id="tokenStat" style="margin-left:auto">约 0 tokens</span>
         </div>
-        <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回上方六要素；「精简实用版」去掉模板标签与场景预置示例，只留直接用于模型的硬信息。</p>
+        <p class="hint" style="margin:8px 0 0">可直接在这段提示词上改字或补一句临时要求，改动会同步回六要素；「精简实用版」去掉模板标签、预置示例与长段客套要求，只留任务、格式、约束等硬信息。</p>
       </div>
+      <details class="adv-fields" id="advFields">
+        <summary>调整六要素（可选）：角色 / 任务 / 背景 / 输出格式 / 参考示例 / 约束条件</summary>
+        <div class="elt" id="eltList"></div>
+        <div class="cot-row">
+          <label class="cot-toggle" for="cotToggle">
+            <input type="checkbox" id="cotToggle" checked>
+            <span class="cot-txt">启用分步推理（Chain-of-Thought）：先列出关键推理步骤与依据，再给出最终结论</span>
+          </label>
+          <span class="hint">关闭后提示词不再要求模型展开推理过程，适合只需成稿的写作/翻译场景。</span>
+        </div>
+      </details>
     </section>
   </div>
 

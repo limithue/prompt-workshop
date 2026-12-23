@@ -295,8 +295,9 @@ let runSeq = 0;
 let cotEnabled = true;
 let exampleItems = []; // [{input, output}]
 let exampleListEl = null;
-// 精简实用版：去掉模板标签、场景预置示例与长段客套约束，只留能直接粘进模型的硬信息
-let compactMode = false;
+// 精简实用版：去掉模板标签、场景预置示例与长段客套约束，只留能直接粘进模型的硬信息。
+// 默认启用——打开页面第一眼看到的就是可直接复制使用的提示词，而不是几屏模板。
+let compactMode = true;
 let presetExampleCount = 0; // 场景预置示例条数，精简版只保留用户自己加的示例
 // 上一次由程序写进需求框的示例文本。场景 chip 只在「需求框为空」或「内容仍是
 // 上一次自动填入的示例」时才换成新场景的示例；用户自己敲的需求一律保留，
@@ -528,8 +529,9 @@ function assembleCompactText(){
   const compactEff = "直接给结果，不复述、不客套、不反问；信息不足自行合理假设，不省略需要完整产出的内容。";
   const c = get("constraints").replace(EFFICIENCY_RULE, "").trim();
   const lines = [];
+  const taskText = get("task").replace(/^请完成以下任务[：:]\s*/, "");
   if(get("role")) lines.push("角色：" + get("role"));
-  lines.push("任务：" + get("task"));
+  lines.push("任务：" + taskText);
   if(get("context")) lines.push("背景：" + get("context"));
   if(get("format")) lines.push("输出格式：" + get("format"));
   lines.push("约束：" + [c, compactEff].filter(Boolean).join("\n"));
@@ -583,7 +585,9 @@ function syncFromAssembled(){
           .map(m=>({input:m[1].trim(), output:m[2].trim()}));
         if(pairs.length){ exampleItems = pairs; presetExampleCount = 0; renderExampleList(); }
       }else if(els[key]){
-        els[key].value = body;
+        // 精简版任务不带「请完成以下任务：」前缀，回填时补回，切完整版口径一致
+        els[key].value = (key === "task" && body && !/^请完成以下任务/.test(body))
+          ? "请完成以下任务：" + body : body;
       }
     }else if(body){
       leftover.push(block.trim());

@@ -87,6 +87,15 @@
   .fmt-switch button{border:0;background:transparent;color:#5b6478;padding:4px 10px;border-radius:6px;
     font-size:11.5px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
   .fmt-switch button.on{background:var(--brand);color:#fff}
+  .adv-fields{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:#fff}
+  .adv-fields>summary{cursor:pointer;padding:11px 14px;font-size:12.5px;font-weight:600;color:#374151;
+    list-style:none;display:flex;align-items:center;gap:8px;user-select:none}
+  .adv-fields>summary::-webkit-details-marker{display:none}
+  .adv-fields>summary::before{content:"▸";color:var(--brand);font-size:11px;transition:transform .15s}
+  .adv-fields[open]>summary::before{transform:rotate(90deg)}
+  .adv-fields[open]>summary{border-bottom:1px solid var(--line)}
+  .adv-fields .elt{padding:12px 14px}
+  .adv-fields .cot-row{padding:0 14px 12px;margin-top:10px}
 
   /* CoT 开关 */
   .cot-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 2px 0}
